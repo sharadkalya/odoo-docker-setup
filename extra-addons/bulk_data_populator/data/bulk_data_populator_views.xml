@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Wizard Form View -->
+    <record id="view_bulk_data_populator_wizard_form" model="ir.ui.view">
+        <field name="name">bulk.data.populator.wizard.form</field>
+        <field name="model">bulk.data.populator.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Bulk Data Populator">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>
+                            <field name="profile" widget="radio" options="{'horizontal': true}"/>
+                        </h1>
+                    </div>
+                    <group>
+                        <group string="Data Generation Options">
+                            <field name="generate_partners"/>
+                            <field name="generate_leads"/>
+                            <field name="generate_sales"/>
+                            <field name="generate_purchases"/>
+                            <field name="generate_invoices"/>
+                        </group>
+                        <group string="Record Counts" invisible="profile != 'custom'">
+                            <field name="partner_count" invisible="not generate_partners"/>
+                            <field name="lead_count" invisible="not generate_leads"/>
+                            <field name="sale_order_count" invisible="not generate_sales"/>
+                            <field name="purchase_order_count" invisible="not generate_purchases"/>
+                            <field name="invoice_count" invisible="not generate_invoices"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Information">
+                            <group>
+                                <group string="What will be generated:">
+                                    <div>
+                                        <ul>
+                                            <li><b>Partners:</b> Customer and supplier records with realistic contact information</li>
+                                            <li><b>CRM Leads:</b> Leads and opportunities linked to customers</li>
+                                            <li><b>Sales Orders:</b> Sales orders with multiple line items and various states</li>
+                                            <li><b>Purchase Orders:</b> Purchase orders linked to suppliers</li>
+                                            <li><b>Invoices:</b> Customer invoices and vendor bills</li>
+                                        </ul>
+                                    </div>
+                                </group>
+                                <group string="Profile Details:">
+                                    <div>
+                                        <ul>
+                                            <li><b>Small (Test):</b> ~10K total records - Quick test dataset</li>
+                                            <li><b>Medium (Demo):</b> ~100K total records - Realistic demo environment</li>
+                                            <li><b>Large (Stress Test):</b> ~500K+ total records - Performance testing</li>
+                                            <li><b>Custom:</b> Specify your own counts</li>
+                                        </ul>
+                                    </div>
+                                </group>
+                            </group>
+                            <group string="Important Notes:">
+                                <div>
+                                    <p style="color: #ff6666;"><b>Warning:</b> Large datasets may take significant time to generate.</p>
+                                    <p>- Data is generated in batches to avoid memory issues</p>
+                                    <p>- Progress is logged in the server logs</p>
+                                    <p>- All data uses realistic randomized values</p>
+                                    <p>- Relationships between records are maintained (e.g., orders link to partners)</p>
+                                </div>
+                            </group>
+                        </page>
+                    </notebook>
+                </sheet>
+                <footer>
+                    <button string="Run Bulk Population" name="action_run_population" type="object" class="btn-primary"/>
+                    <button string="Cancel" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+</odoo>

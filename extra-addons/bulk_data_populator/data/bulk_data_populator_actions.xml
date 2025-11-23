@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Action to open the wizard -->
+    <record id="action_bulk_data_populator_wizard" model="ir.actions.act_window">
+        <field name="name">Bulk Data Populator</field>
+        <field name="res_model">bulk.data.populator.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <!-- Menu Item under Settings -->
+    <menuitem
+        id="menu_bulk_data_populator_root"
+        name="Bulk Data Tools"
+        parent="base.menu_administration"
+        sequence="100"/>
+
+    <menuitem
+        id="menu_bulk_data_populator"
+        name="Generate Demo Data"
+        parent="menu_bulk_data_populator_root"
+        action="action_bulk_data_populator_wizard"
+        sequence="10"/>
+
+    <!-- Alternative: Direct menu in main menu (more visible) -->
+    <menuitem
+        id="menu_bulk_data_main"
+        name="Bulk Data Generator"
+        action="action_bulk_data_populator_wizard"
+        web_icon="bulk_data_populator,static/description/icon.png"
+        sequence="90"/>
+
+</odoo>
