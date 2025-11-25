@@ -12,7 +12,7 @@
 #   - Database 'mydb' already created with module installed
 #
 # Usage:
-#   ./init_bulk_data.sh [profile]
+#   ./init_bulk_data.sh <instance_name> [profile]
 #
 # Profiles:
 #   small   - Generate ~10K records (test)
@@ -20,7 +20,7 @@
 #   large   - Generate ~500K+ records (stress test)
 #
 # Example:
-#   ./init_bulk_data.sh medium
+#   ./init_bulk_data.sh odoo1 medium
 #
 ################################################################################
 
@@ -34,10 +34,11 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Configuration
-DOCKER_CONTAINER="odoo-app"
-DATABASE_NAME="odoo_db"
+export PROJECT="${1:-odoo1}"
+DOCKER_CONTAINER="${PROJECT}_app"
+DATABASE_NAME="db_${PROJECT}"
 SCRIPT_PATH="run_populator.py"
-PROFILE="${1:-medium}"  # Default to medium
+PROFILE="${2:-medium}"  # Default to medium
 
 # Function to print colored messages
 print_info() {
@@ -86,9 +87,9 @@ check_compose_file() {
 # Function to start Docker services
 start_docker_services() {
     print_header "Starting Docker Services"
-    print_info "Running: docker compose up -d"
+    print_info "Running: docker-compose -p $PROJECT up -d"
     
-    if docker compose up -d; then
+    if docker-compose -p $PROJECT up -d; then
         print_success "Docker services started successfully"
     else
         print_error "Failed to start Docker services"
@@ -130,14 +131,14 @@ check_database() {
     print_info "Checking if database '$DATABASE_NAME' exists..."
     
     # Try to connect to the database via Odoo shell
-    if docker exec $DOCKER_CONTAINER odoo shell -d $DATABASE_NAME --stop-after-init <<< "exit()" 2>/dev/null; then
+    if docker-compose -p $PROJECT exec -T odoo odoo shell -d $DATABASE_NAME --stop-after-init <<< "exit()" 2>/dev/null; then
         print_success "Database '$DATABASE_NAME' exists and is accessible"
         return 0
     else
         print_error "Database '$DATABASE_NAME' does not exist or is not accessible"
         print_info "Please create the database and install the bulk_data_populator module first:"
-        print_info "  1. Go to http://localhost:8069"
-        print_info "  2. Create database 'odoo_db'"
+        print_info "  1. Access the Odoo instance"
+        print_info "  2. Create database '$DATABASE_NAME'"
         print_info "  3. Install bulk_data_populator module"
         print_info "  4. Run this script again"
         exit 1
@@ -208,15 +209,15 @@ run_population() {
     print_info "  - Large:  1-3 hours"
     print_info ""
     print_info "Starting data generation..."
-    print_info "Command: docker exec -i $DOCKER_CONTAINER odoo shell -d $DATABASE_NAME < $SCRIPT_PATH"
+    print_info "Command: docker-compose -p $PROJECT exec -T odoo odoo shell -d $DATABASE_NAME < $SCRIPT_PATH"
     print_info ""
     
     # Run the population script
-    if docker exec -i $DOCKER_CONTAINER odoo shell -d $DATABASE_NAME < $SCRIPT_PATH; then
+    if docker-compose -p $PROJECT exec -T odoo odoo shell -d $DATABASE_NAME < $SCRIPT_PATH; then
         print_success "Data population completed successfully!"
     else
         print_error "Data population failed"
-        print_info "Check Odoo logs for details: docker logs $DOCKER_CONTAINER"
+        print_info "Check Odoo logs for details: docker-compose -p $PROJECT logs odoo"
         exit 1
     fi
 }
@@ -226,20 +227,19 @@ display_summary() {
     print_header "Bulk Data Population Complete!"
     
     echo -e "${GREEN}✓ Docker services are running${NC}"
-    echo -e "${GREEN}✓ Odoo is accessible at http://localhost:8069${NC}"
     echo -e "${GREEN}✓ Database '$DATABASE_NAME' contains generated data${NC}"
     echo -e ""
     echo -e "${BLUE}Next Steps:${NC}"
-    echo -e "  1. Access Odoo UI: ${YELLOW}http://localhost:8069${NC}"
+    echo -e "  1. Access the Odoo instance in your browser"
     echo -e "  2. View Partners: ${YELLOW}Contacts${NC} menu"
     echo -e "  3. View Sales Orders: ${YELLOW}Sales > Orders${NC}"
     echo -e "  4. View Invoices: ${YELLOW}Accounting > Customers > Invoices${NC}"
     echo -e ""
     echo -e "${BLUE}Useful Commands:${NC}"
-    echo -e "  View logs:        ${YELLOW}docker logs -f $DOCKER_CONTAINER${NC}"
-    echo -e "  Enter shell:      ${YELLOW}docker exec -it $DOCKER_CONTAINER bash${NC}"
-    echo -e "  Odoo shell:       ${YELLOW}docker exec -it $DOCKER_CONTAINER odoo shell -d $DATABASE_NAME${NC}"
-    echo -e "  Stop services:    ${YELLOW}docker compose down${NC}"
+    echo -e "  View logs:        ${YELLOW}docker-compose -p $PROJECT logs -f odoo${NC}"
+    echo -e "  Enter shell:      ${YELLOW}docker-compose -p $PROJECT exec odoo bash${NC}"
+    echo -e "  Odoo shell:       ${YELLOW}docker-compose -p $PROJECT exec odoo odoo shell -d $DATABASE_NAME${NC}"
+    echo -e "  Stop services:    ${YELLOW}docker-compose -p $PROJECT down${NC}"
     echo -e ""
 }
 
@@ -247,7 +247,9 @@ display_summary() {
 main() {
     print_header "Bulk Data Populator - Initialization Script"
     
-    print_info "Starting initialization for profile: $PROFILE"
+    print_info "Instance: $PROJECT"
+    print_info "Profile: $PROFILE"
+    print_info "Database: $DATABASE_NAME"
     print_info "Current directory: $(pwd)"
     print_info ""
     

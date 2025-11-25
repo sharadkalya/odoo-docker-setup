@@ -7,7 +7,7 @@ Bulk Data Populator Script for Odoo 17
 This script triggers comprehensive bulk data generation using the Odoo XML-RPC API.
 
 Usage:
-    python3 run_populator.py
+    python3 run_populator.py [port] [database]
 
 The script will generate:
     - Partners (customers and suppliers)
@@ -18,7 +18,7 @@ The script will generate:
 
 Prerequisites:
     - Module 'bulk_data_populator' must be installed
-    - Database 'odoo_db' must exist and accessible
+    - Database must exist and accessible
     - Required apps installed: CRM, Sales, Purchase, Accounting
     - Python xmlrpc library
 
@@ -29,9 +29,11 @@ Configuration:
 import xmlrpc.client
 import sys
 
-# Configuration
-ODOO_URL = 'http://localhost:8069'
-DATABASE = 'odoo_db'
+# Configuration from command-line arguments or defaults
+PORT = sys.argv[1] if len(sys.argv) > 1 else '8069'
+DATABASE = sys.argv[2] if len(sys.argv) > 2 else 'odoo_db'
+
+ODOO_URL = f'http://localhost:{PORT}'
 USERNAME = 'admin'
 PASSWORD = 'password'
 
@@ -106,7 +108,7 @@ def main():
         print("-" * 70)
         print("\n✓ Data generation completed successfully!")
         print("\nYou can now:")
-        print("  - Check the generated data in Odoo at http://localhost:8069")
+        print(f"  - Check the generated data in Odoo at {ODOO_URL}")
         print("  - View partners in Contacts")
         print("  - View leads in CRM")
         print("  - View sales orders in Sales")
