@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""
+Main controller for bulk data population - uses modular generators
+"""
+
+import logging
+from datetime import datetime
+from odoo import models, fields, api
+from ..generators import (
+    utils,
+    user_generator,
+    partner_generator,
+    crm_lead_generator,
+    sales_order_generator,
+    purchase_order_generator,
+    invoice_generator,
+    payment_generator
+)
+
+_logger = logging.getLogger(__name__)
+
+# Cron jobs that interfere with data generation
+INTERFERING_CRONS = [
+    'CRM: enrich leads',
+    'CRM%IAP%',
+    'Lead%enrich%',
+]
+
+
+class BulkDataPopulatorController(models.TransientModel):
+    """
+    Simplified controller that orchestrates modular generators.
+    Each generator handles its own error recovery and continues on failure.
+    """
+    _name = 'bulk.data.populator'
+    _inherit = []  # Clear any inheritance
+    _description = 'Bulk Data Populator (Modular)'
+
+    # Standard Odoo wizard fields only - no custom fields
+    profile = fields.Selection([
+        ('small', 'Small (Testing - 100 each)'),
+        ('medium', 'Medium (Demo)'),
+        ('large', 'Large (Production)'),
+        ('custom', 'Custom'),
+    ], string='Profile', default='small', required=True)
+
+    partner_count = fields.Integer('Partners', default=100)
+    lead_count = fields.Integer('CRM Leads', default=100)
+    sale_order_count = fields.Integer('Sales Orders', default=100)
+    purchase_order_count = fields.Integer('Purchase Orders', default=100)
+    invoice_count = fields.Integer('Invoices', default=100)
+    user_count = fields.Integer('Sales Users', default=10)
+    payment_ratio = fields.Float('Payment Ratio', default=0.6, help='Percentage of invoices to pay (0.0-1.0)')
+
+    @api.onchange('profile')
+    def _onchange_profile(self):
+        """Update counts based on profile selection"""
+        if self.profile == 'small':
+            self.partner_count = 100
+            self.lead_count = 100
+            self.sale_order_count = 100
+            self.purchase_order_count = 100
+            self.invoice_count = 100
+            self.user_count = 10
+            self.payment_ratio = 0.6
+        elif self.profile == 'medium':
+            self.partner_count = 5000
+            self.lead_count = 2000
+            self.sale_order_count = 10000
+            self.purchase_order_count = 5000
+            self.invoice_count = 8000
+            self.user_count = 20
+            self.payment_ratio = 0.6
+        elif self.profile == 'large':
+            self.partner_count = 20000
+            self.lead_count = 10000
+            self.sale_order_count = 50000
+            self.purchase_order_count = 25000
+            self.invoice_count = 40000
+            self.user_count = 50
+            self.payment_ratio = 0.6
+
+    def action_run_population(self):
+        """Main entry point - orchestrates all generators with error handling"""
+        _logger.info("=" * 70)
+        _logger.info("STARTING BULK DATA POPULATION")
+        _logger.info("=" * 70)
+        _logger.info(f"Starting bulk data population from wizard...")
+        _logger.info(f"Profile: {self.profile}")
+
+        overall_start = datetime.now()
+        results = {}
+        errors = []
+
+        # Disable interfering cron jobs
+        cron_states = utils.disable_cron_jobs(self.env, INTERFERING_CRONS)
+
+        try:
+            # Step 0: Generate Sales Users (before sales orders)
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 0: Generating Sales Users")
+            _logger.info("=" * 70)
+            user_ids, error = user_generator.generate_users(
+                self.env,
+                count=self.user_count
+            )
+            results['users'] = len(user_ids)
+            if error:
+                errors.append(f"Users: {error}")
+                _logger.error(f"User generation error (continuing): {error}")
+
+            # Step 1: Generate Partners
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 1: Generating Partners")
+            _logger.info("=" * 70)
+            partner_ids, error = partner_generator.generate_partners(
+                self.env, 
+                count=self.partner_count
+            )
+            results['partners'] = len(partner_ids)
+            if error:
+                errors.append(f"Partners: {error}")
+                _logger.error(f"Partner generation error (continuing): {error}")
+
+            # Step 2: Generate CRM Leads
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 2: Generating CRM Leads")
+            _logger.info("=" * 70)
+            lead_ids, error = crm_lead_generator.generate_crm_leads(
+                self.env,
+                count=self.lead_count
+            )
+            results['leads'] = len(lead_ids)
+            if error:
+                errors.append(f"CRM Leads: {error}")
+                _logger.error(f"CRM lead generation error (continuing): {error}")
+
+            # Step 3: Generate Sales Orders
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 3: Generating Sales Orders")
+            _logger.info("=" * 70)
+            order_ids, error = sales_order_generator.generate_sales_orders(
+                self.env,
+                count=self.sale_order_count
+            )
+            results['sales_orders'] = len(order_ids)
+            if error:
+                errors.append(f"Sales Orders: {error}")
+                _logger.error(f"Sales order generation error (continuing): {error}")
+
+            # Step 4: Generate Purchase Orders
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 4: Generating Purchase Orders")
+            _logger.info("=" * 70)
+            po_ids, error = purchase_order_generator.generate_purchase_orders(
+                self.env,
+                count=self.purchase_order_count
+            )
+            results['purchase_orders'] = len(po_ids)
+            if error:
+                errors.append(f"Purchase Orders: {error}")
+                _logger.error(f"Purchase order generation error (continuing): {error}")
+
+            # Step 5: Generate Invoices
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 5: Generating Invoices")
+            _logger.info("=" * 70)
+            invoice_ids, error = invoice_generator.generate_invoices(
+                self.env,
+                count=self.invoice_count
+            )
+            results['invoices'] = len(invoice_ids)
+            if error:
+                errors.append(f"Invoices: {error}")
+                _logger.error(f"Invoice generation error (continuing): {error}")
+
+            # Step 6: Generate Payments (after invoices are created)
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 6: Generating Payments")
+            _logger.info("=" * 70)
+            payment_ids, error = payment_generator.generate_payments(
+                self.env,
+                payment_ratio=self.payment_ratio
+            )
+            results['payments'] = len(payment_ids)
+            if error:
+                errors.append(f"Payments: {error}")
+                _logger.error(f"Payment generation error (continuing): {error}")
+
+        finally:
+            # Always restore cron jobs
+            utils.restore_cron_jobs(self.env, cron_states)
+
+        # Summary
+        elapsed = (datetime.now() - overall_start).total_seconds()
+        _logger.info("\n" + "=" * 70)
+        _logger.info("BULK DATA POPULATION COMPLETE")
+        _logger.info("=" * 70)
+        _logger.info(f"Total time: {int(elapsed//60)}m {int(elapsed%60)}s")
+        _logger.info("\nResults:")
+        for key, value in results.items():
+            _logger.info(f"  {key}: {value:,}")
+
+        if errors:
+            _logger.warning("\nErrors encountered (modules continued):")
+            for error in errors:
+                _logger.warning(f"  - {error}")
+
+        return {'type': 'ir.actions.act_window_close'}

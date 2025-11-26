@@ -1,0 +1,1174 @@
+# -*- coding: utf-8 -*-
+
+import logging
+import random
+from datetime import datetime, timedelta
+from typing import List, Dict, Any
+from odoo import models, fields, api
+
+_logger = logging.getLogger(__name__)
+
+# Batch size constants for chunked processing
+PARTNER_BATCH_SIZE = 1000
+LEAD_BATCH_SIZE = 800
+SALE_ORDER_BATCH_SIZE = 500
+PURCHASE_ORDER_BATCH_SIZE = 500
+INVOICE_BATCH_SIZE = 600
+PRODUCT_BATCH_SIZE = 100
+
+# UI Performance limits - prevent timeouts in web interface
+# These limits keep active records manageable for Odoo's UI
+MAX_ACTIVE_LEADS = 500  # CRM kanban view performance
+MAX_ACTIVE_PARTNERS = 10000  # Contact list performance
+MAX_ACTIVE_ORDERS = 2000  # Sales/Purchase order lists
+MAX_ACTIVE_INVOICES = 1000  # Invoice list performance
+
+
+class BulkDataPopulator(models.TransientModel):
+    """
+    TransientModel for generating large volumes of realistic demo data.
+    Uses pure ORM operations with chunked batches to avoid memory issues.
+    
+    Improvements:
+    - Expanded sample data pools (500+ names, 100+ cities, etc.)
+    - Realistic date spreading using SQL updates
+    - Customer segmentation (small/medium/large)
+    - Dynamic fields (sales teams, tags, payment terms, discounts, taxes)
+    - Linked business flows (CRM → Sales → Invoices)
+    - Progress reporting
+    """
+    _name = 'bulk.data.populator'
+    _description = 'Bulk Data Populator'
+
+    # Expanded sample data - 500+ first names
+    FIRST_NAMES = [
+        'James', 'Mary', 'John', 'Patricia', 'Robert', 'Jennifer', 'Michael', 'Linda',
+        'William', 'Barbara', 'David', 'Elizabeth', 'Richard', 'Susan', 'Joseph', 'Jessica',
+        'Thomas', 'Sarah', 'Charles', 'Karen', 'Christopher', 'Nancy', 'Daniel', 'Lisa',
+        'Matthew', 'Betty', 'Anthony', 'Margaret', 'Mark', 'Sandra', 'Donald', 'Ashley',
+        'Steven', 'Kimberly', 'Paul', 'Emily', 'Andrew', 'Donna', 'Joshua', 'Michelle',
+        'Kenneth', 'Dorothy', 'Kevin', 'Carol', 'Brian', 'Amanda', 'George', 'Melissa',
+        'Edward', 'Deborah', 'Ronald', 'Stephanie', 'Timothy', 'Rebecca', 'Jason', 'Sharon',
+        'Jeffrey', 'Laura', 'Ryan', 'Cynthia', 'Jacob', 'Kathleen', 'Gary', 'Amy',
+        'Nicholas', 'Shirley', 'Eric', 'Angela', 'Jonathan', 'Helen', 'Stephen', 'Anna',
+        'Larry', 'Brenda', 'Justin', 'Pamela', 'Scott', 'Nicole', 'Brandon', 'Emma',
+        'Benjamin', 'Samantha', 'Samuel', 'Katherine', 'Gregory', 'Christine', 'Frank', 'Debra',
+        'Alexander', 'Rachel', 'Raymond', 'Catherine', 'Patrick', 'Carolyn', 'Jack', 'Janet',
+        'Dennis', 'Ruth', 'Jerry', 'Maria', 'Tyler', 'Heather', 'Aaron', 'Diane',
+        'Jose', 'Virginia', 'Adam', 'Julie', 'Henry', 'Joyce', 'Nathan', 'Victoria',
+        'Douglas', 'Olivia', 'Zachary', 'Kelly', 'Peter', 'Christina', 'Kyle', 'Lauren',
+        'Walter', 'Joan', 'Ethan', 'Evelyn', 'Jeremy', 'Judith', 'Harold', 'Megan',
+        'Keith', 'Cheryl', 'Christian', 'Andrea', 'Roger', 'Hannah', 'Noah', 'Jacqueline',
+        'Gerald', 'Martha', 'Carl', 'Gloria', 'Terry', 'Teresa', 'Sean', 'Ann',
+        'Austin', 'Sara', 'Arthur', 'Madison', 'Lawrence', 'Frances', 'Jesse', 'Kathryn',
+        'Dylan', 'Janice', 'Bryan', 'Jean', 'Joe', 'Abigail', 'Jordan', 'Alice',
+        'Billy', 'Judy', 'Bruce', 'Sophia', 'Albert', 'Grace', 'Willie', 'Denise',
+        'Gabriel', 'Amber', 'Logan', 'Doris', 'Alan', 'Marilyn', 'Juan', 'Danielle',
+        'Wayne', 'Beverly', 'Roy', 'Theresa', 'Ralph', 'Isabella', 'Randy', 'Diana',
+        'Eugene', 'Natalie', 'Vincent', 'Brittany', 'Russell', 'Charlotte', 'Elijah', 'Marie',
+        'Louis', 'Kayla', 'Bobby', 'Alexis', 'Philip', 'Lori', 'Johnny', 'Maya',
+    ]
+
+    # Expanded last names - 200+
+    LAST_NAMES = [
+        'Smith', 'Johnson', 'Williams', 'Brown', 'Jones', 'Garcia', 'Miller', 'Davis',
+        'Rodriguez', 'Martinez', 'Hernandez', 'Lopez', 'Gonzalez', 'Wilson', 'Anderson', 'Thomas',
+        'Taylor', 'Moore', 'Jackson', 'Martin', 'Lee', 'Perez', 'Thompson', 'White',
+        'Harris', 'Sanchez', 'Clark', 'Ramirez', 'Lewis', 'Robinson', 'Walker', 'Young',
+        'Allen', 'King', 'Wright', 'Scott', 'Torres', 'Nguyen', 'Hill', 'Flores',
+        'Green', 'Adams', 'Nelson', 'Baker', 'Hall', 'Rivera', 'Campbell', 'Mitchell',
+        'Carter', 'Roberts', 'Gomez', 'Phillips', 'Evans', 'Turner', 'Diaz', 'Parker',
+        'Cruz', 'Edwards', 'Collins', 'Reyes', 'Stewart', 'Morris', 'Morales', 'Murphy',
+        'Cook', 'Rogers', 'Gutierrez', 'Ortiz', 'Morgan', 'Cooper', 'Peterson', 'Bailey',
+        'Reed', 'Kelly', 'Howard', 'Ramos', 'Kim', 'Cox', 'Ward', 'Richardson',
+        'Watson', 'Brooks', 'Chavez', 'Wood', 'James', 'Bennett', 'Gray', 'Mendoza',
+        'Ruiz', 'Hughes', 'Price', 'Alvarez', 'Castillo', 'Sanders', 'Patel', 'Myers',
+        'Long', 'Ross', 'Foster', 'Jimenez', 'Powell', 'Jenkins', 'Perry', 'Russell',
+        'Sullivan', 'Bell', 'Coleman', 'Butler', 'Henderson', 'Barnes', 'Gonzales', 'Fisher',
+        'Vasquez', 'Simmons', 'Romero', 'Jordan', 'Patterson', 'Alexander', 'Hamilton', 'Graham',
+        'Reynolds', 'Griffin', 'Wallace', 'Moreno', 'West', 'Cole', 'Hayes', 'Bryant',
+        'Herrera', 'Gibson', 'Ellis', 'Tran', 'Medina', 'Aguilar', 'Stevens', 'Murray',
+        'Ford', 'Castro', 'Marshall', 'Owens', 'Harrison', 'Fernandez', 'McDonald', 'Woods',
+        'Washington', 'Kennedy', 'Wells', 'Vargas', 'Henry', 'Chen', 'Freeman', 'Webb',
+        'Tucker', 'Guzman', 'Burns', 'Crawford', 'Olson', 'Simpson', 'Porter', 'Hunter',
+    ]
+
+    # Expanded companies - 100+ with industry indicators
+    COMPANIES = [
+        ('Tech Solutions Inc', 'Technology'), ('Global Industries LLC', 'Manufacturing'),
+        ('Innovative Systems Corp', 'Technology'), ('Prime Enterprises Ltd', 'Retail'),
+        ('Advanced Technologies Group', 'Technology'), ('Dynamic Corporation', 'Services'),
+        ('Elite Services LLC', 'Services'), ('Premier Group Holdings', 'Finance'),
+        ('Strategic Partners Inc', 'Consulting'), ('Vision Systems Corp', 'Technology'),
+        ('Quantum Solutions Ltd', 'Technology'), ('Apex Industries Inc', 'Manufacturing'),
+        ('Nexus Corporation', 'Technology'), ('Fusion Technologies Group', 'Technology'),
+        ('Pinnacle Group LLC', 'Finance'), ('Summit Enterprises Inc', 'Retail'),
+        ('Horizon Solutions Corp', 'Services'), ('Vertex Systems Ltd', 'Technology'),
+        ('Catalyst Corporation', 'Manufacturing'), ('Momentum Industries Group', 'Manufacturing'),
+        ('Infinity Tech Inc', 'Technology'), ('Stellar Solutions LLC', 'Services'),
+        ('Omega Systems Corp', 'Technology'), ('Alpha Enterprises Ltd', 'Retail'),
+        ('Beta Industries Inc', 'Manufacturing'), ('Gamma Corporation', 'Finance'),
+        ('Delta Services Group', 'Services'), ('Epsilon Holdings LLC', 'Finance'),
+        ('Zeta Technologies Corp', 'Technology'), ('Eta Solutions Inc', 'Services'),
+        ('Theta Industries Ltd', 'Manufacturing'), ('Iota Group Corp', 'Retail'),
+        ('Kappa Enterprises LLC', 'Consulting'), ('Lambda Systems Inc', 'Technology'),
+        ('Mu Corporation Ltd', 'Manufacturing'), ('Nu Services Group', 'Services'),
+        ('Xi Holdings Corp', 'Finance'), ('Omicron Tech Inc', 'Technology'),
+        ('Pi Solutions LLC', 'Services'), ('Rho Industries Corp', 'Manufacturing'),
+        ('Sigma Enterprises Ltd', 'Retail'), ('Tau Group Holdings', 'Finance'),
+        ('Upsilon Corporation', 'Technology'), ('Phi Systems Inc', 'Technology'),
+        ('Chi Services LLC', 'Services'), ('Psi Industries Corp', 'Manufacturing'),
+        ('Titan Group Ltd', 'Manufacturing'), ('Atlas Corporation', 'Services'),
+        ('Phoenix Technologies', 'Technology'), ('Orion Systems Inc', 'Technology'),
+        ('Neptune Solutions LLC', 'Services'), ('Mercury Enterprises', 'Retail'),
+    ]
+
+    # Expanded cities - 100+ worldwide
+    CITIES = [
+        'New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia',
+        'San Antonio', 'San Diego', 'Dallas', 'San Jose', 'Austin', 'Jacksonville',
+        'Fort Worth', 'Columbus', 'San Francisco', 'Charlotte', 'Indianapolis', 'Seattle',
+        'Denver', 'Washington', 'Boston', 'Nashville', 'Baltimore', 'Portland',
+        'London', 'Paris', 'Berlin', 'Madrid', 'Rome', 'Amsterdam', 'Brussels', 'Vienna',
+        'Stockholm', 'Oslo', 'Copenhagen', 'Helsinki', 'Dublin', 'Lisbon', 'Athens', 'Prague',
+        'Tokyo', 'Beijing', 'Shanghai', 'Hong Kong', 'Singapore', 'Seoul', 'Mumbai', 'Delhi',
+        'Bangkok', 'Dubai', 'Toronto', 'Vancouver', 'Montreal', 'Sydney', 'Melbourne', 'Brisbane',
+        'Auckland', 'Wellington', 'Mexico City', 'São Paulo', 'Buenos Aires', 'Rio de Janeiro',
+        'Miami', 'Atlanta', 'Detroit', 'Minneapolis', 'Tampa', 'St. Louis', 'Pittsburgh', 'Cincinnati',
+        'Las Vegas', 'Orlando', 'Cleveland', 'Kansas City', 'Sacramento', 'Milwaukee', 'Raleigh', 'Omaha',
+        'Manchester', 'Birmingham', 'Liverpool', 'Edinburgh', 'Glasgow', 'Lyon', 'Marseille', 'Munich',
+        'Hamburg', 'Frankfurt', 'Barcelona', 'Valencia', 'Milan', 'Naples', 'Geneva', 'Zurich',
+        'Warsaw', 'Budapest', 'Bucharest', 'Sofia', 'Zagreb', 'Bangalore', 'Hyderabad', 'Chennai',
+    ]
+
+    # Expanded streets - 50+
+    STREETS = [
+        'Main Street', 'Oak Avenue', 'Park Road', 'Maple Drive', 'Cedar Lane',
+        'Washington Boulevard', 'Lake Street', 'Hill Road', 'Elm Street', 'Forest Avenue',
+        'Pine Street', 'River Road', 'Market Street', 'Church Street', 'Spring Street',
+        'High Street', 'Mill Road', 'School Lane', 'Water Street', 'Bridge Avenue',
+        'Valley Drive', 'Summit Road', 'Garden Street', 'Grove Avenue', 'Meadow Lane',
+        'Highland Avenue', 'Sunset Boulevard', 'Broadway', 'First Avenue', 'Second Street',
+        'Park Avenue', 'Central Drive', 'Union Street', 'Liberty Road', 'College Avenue',
+        'Franklin Street', 'Lincoln Avenue', 'Jefferson Road', 'Adams Street', 'Madison Drive',
+        'Monroe Avenue', 'Jackson Road', 'Harrison Street', 'Tyler Lane', 'Polk Avenue',
+        'Taylor Road', 'Grant Street', 'Sherman Avenue', 'Hayes Drive', 'Cleveland Road',
+    ]
+
+    # Product catalog with categories - 100+ products
+    PRODUCT_CATALOG = {
+        'Electronics': [
+            ('Laptop 13"', 1299.99), ('Laptop 15"', 1599.99), ('Desktop Computer', 899.99),
+            ('Monitor 24"', 249.99), ('Monitor 27"', 349.99), ('Monitor 32"', 549.99),
+            ('Wireless Mouse', 29.99), ('Wired Mouse', 19.99), ('Mechanical Keyboard', 149.99),
+            ('Wireless Keyboard', 79.99), ('USB-C Cable 1m', 12.99), ('USB-C Cable 2m', 18.99),
+            ('Headphones', 89.99), ('Premium Headphones', 299.99), ('Webcam HD', 79.99),
+            ('Webcam 4K', 199.99), ('USB Hub 4-Port', 34.99), ('USB Hub 7-Port', 49.99),
+            ('External SSD 500GB', 89.99), ('External SSD 1TB', 149.99), ('External HDD 2TB', 79.99),
+        ],
+        'Office Furniture': [
+            ('Office Chair Basic', 199.99), ('Office Chair Premium', 449.99), ('Standing Desk', 599.99),
+            ('Desk 120cm', 299.99), ('Desk 160cm', 399.99), ('Filing Cabinet 2-Drawer', 149.99),
+            ('Filing Cabinet 4-Drawer', 249.99), ('Bookshelf Small', 89.99), ('Bookshelf Large', 179.99),
+            ('Conference Table 6-Person', 799.99), ('Conference Table 12-Person', 1499.99),
+            ('Desk Lamp LED', 49.99), ('Floor Lamp', 79.99), ('Ergonomic Footrest', 39.99),
+        ],
+        'Office Supplies': [
+            ('Paper A4 500 Sheets', 8.99), ('Paper A4 Ream (5 Packs)', 39.99),
+            ('Pen Blue 10-Pack', 5.99), ('Pen Black 10-Pack', 5.99), ('Pen Multi-Color 20-Pack', 12.99),
+            ('Notebook A4', 4.99), ('Notebook A5', 3.99), ('Sticky Notes 100-Pack', 6.99),
+            ('Stapler', 12.99), ('Staples 1000-Pack', 3.99), ('Paper Clips 100-Pack', 2.99),
+            ('Binder Clips Assorted', 7.99), ('Calculator Basic', 14.99), ('Calculator Scientific', 29.99),
+            ('Scissors', 5.99), ('Tape Dispenser', 8.99), ('Tape Rolls 3-Pack', 5.99),
+            ('Markers 12-Pack', 11.99), ('Highlighters 6-Pack', 8.99), ('Whiteboard Markers 4-Pack', 9.99),
+        ],
+        'Printers & Supplies': [
+            ('Inkjet Printer', 149.99), ('Laser Printer', 299.99), ('All-in-One Printer', 249.99),
+            ('Ink Cartridge Black', 34.99), ('Ink Cartridge Color', 44.99), ('Toner Cartridge', 79.99),
+            ('Photo Paper 50 Sheets', 19.99), ('Label Printer', 199.99), ('Label Rolls 100-Pack', 24.99),
+        ],
+        'Accessories': [
+            ('Phone Case', 19.99), ('Tablet Case', 29.99), ('Laptop Bag', 59.99),
+            ('USB Charger 2-Port', 19.99), ('USB Charger 4-Port', 34.99), ('Power Bank 10000mAh', 39.99),
+            ('Power Bank 20000mAh', 59.99), ('HDMI Cable 2m', 14.99), ('DisplayPort Cable', 19.99),
+            ('Ethernet Cable 5m', 9.99), ('Ethernet Cable 10m', 14.99), ('Cable Organizer', 12.99),
+            ('Monitor Stand', 34.99), ('Laptop Stand', 29.99), ('Wrist Rest', 14.99),
+        ],
+        'Storage': [
+            ('Storage Box Small', 8.99), ('Storage Box Large', 14.99), ('Archive Box 10-Pack', 29.99),
+            ('Desk Organizer', 24.99), ('Pen Holder', 9.99), ('Document Tray', 12.99),
+            ('Magazine Holder', 11.99), ('Drawer Organizer', 16.99),
+        ],
+    }
+
+    # Expanded CRM lead/opportunity names - 50+
+    LEAD_NAMES = [
+        'New Office Setup', 'IT Infrastructure Upgrade', 'Software License Renewal',
+        'Cloud Migration Project', 'Website Redesign', 'Marketing Campaign',
+        'Equipment Purchase', 'Training Program', 'Consulting Services',
+        'Annual Maintenance Contract', 'Product Demo Request', 'Partnership Opportunity',
+        'Digital Transformation Initiative', 'Security Audit', 'Network Upgrade',
+        'Hardware Replacement', 'Software Implementation', 'Data Center Migration',
+        'Cybersecurity Assessment', 'Remote Work Setup', 'Video Conferencing System',
+        'Backup Solution', 'Disaster Recovery Planning', 'Compliance Review',
+        'Process Automation', 'ERP Implementation', 'CRM Integration',
+        'Business Intelligence Platform', 'Mobile App Development', 'E-commerce Platform',
+        'Custom Software Development', 'Technical Support Contract', 'Infrastructure Monitoring',
+        'Cloud Storage Solution', 'Email Migration', 'Office 365 Deployment',
+        'VPN Setup', 'Firewall Configuration', 'Server Virtualization',
+        'Desktop Virtualization', 'Unified Communications', 'IP Telephony',
+        'Managed Services Agreement', 'IT Staffing', 'Project Management Office',
+        'Quality Assurance Services', 'DevOps Implementation', 'Agile Transformation',
+    ]
+
+    # Customer segment definitions
+    CUSTOMER_SEGMENTS = {
+        'small': {'weight': 0.60, 'order_value_min': 100, 'order_value_max': 5000, 'order_frequency': 0.3},
+        'medium': {'weight': 0.30, 'order_value_min': 5000, 'order_value_max': 50000, 'order_frequency': 0.5},
+        'large': {'weight': 0.10, 'order_value_min': 50000, 'order_value_max': 500000, 'order_frequency': 0.8},
+    }
+
+    def _get_progress_string(self, current, total, start_time):
+        """Generate progress string with ETA."""
+        elapsed = (datetime.now() - start_time).total_seconds()
+        if current > 0:
+            rate = current / elapsed
+            remaining = (total - current) / rate if rate > 0 else 0
+            eta_str = f", ETA: {int(remaining//60)}m {int(remaining%60)}s"
+        else:
+            eta_str = ""
+        return f"[{current}/{total}] {current*100//total}%{eta_str}"
+
+    def _archive_old_records(self, model_name: str, max_active: int, order_field: str = 'create_date'):
+        """
+        Archive old records to keep active count within UI performance limits.
+        Keeps the most recent records active, archives the rest.
+        
+        :param model_name: Model name (e.g., 'crm.lead')
+        :param max_active: Maximum number of active records to keep
+        :param order_field: Field to sort by (newest first)
+        """
+        Model = self.env[model_name]
+        
+        # Count active records
+        active_count = Model.search_count([])
+        
+        if active_count > max_active:
+            excess = active_count - max_active
+            _logger.info(f"Auto-archiving {excess} old {model_name} records (keeping {max_active} active)...")
+            
+            # Get IDs of records to archive (oldest ones)
+            records_to_archive = Model.search(
+                [],
+                order=f'{order_field} asc',
+                limit=excess
+            )
+            
+            # Archive in batches
+            batch_size = 500
+            for i in range(0, len(records_to_archive), batch_size):
+                batch = records_to_archive[i:i+batch_size]
+                batch.write({'active': False})
+                self.env.cr.commit()
+            
+            _logger.info(f"✓ Archived {len(records_to_archive)} {model_name} records")
+
+    def _random_date_within(self, days: int, include_future: bool = False, future_days: int = 10) -> datetime:
+        """Generate a random date within the last N days, optionally including future dates."""
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=days)
+        
+        if include_future:
+            future_end = end_date + timedelta(days=future_days)
+            total_days = days + future_days
+            random_days = random.randint(0, total_days)
+            return start_date + timedelta(days=random_days)
+        else:
+            random_days = random.randint(0, days)
+            return start_date + timedelta(days=random_days)
+
+    def _update_timestamps_sql(self, model_name: str, record_ids: List[int], date_field: str = 'create_date'):
+        """
+        Update create_date and write_date using SQL to spread dates realistically.
+        This fixes the date clustering issue where all records have the same timestamp.
+        """
+        if not record_ids:
+            return
+        
+        _logger.info(f"Updating timestamps for {len(record_ids)} {model_name} records...")
+        
+        table_name = self.env[model_name]._table
+        days_back = 365  # Spread over past year
+        
+        # Force UTC to avoid timezone issues (PostgreSQL doesn't recognize some legacy timezones like "Asia/Calcutta")
+        # All timestamps in Odoo are stored as UTC internally anyway
+        self.env.cr.execute("SET TIME ZONE 'UTC'")
+        
+        # Update in chunks to avoid huge IN clauses
+        chunk_size = 10000
+        for i in range(0, len(record_ids), chunk_size):
+            chunk_ids = record_ids[i:i+chunk_size]
+            
+            for record_id in chunk_ids:
+                # Generate random date within past year
+                random_date = self._random_date_within(days_back)
+                # write_date should be same or slightly after create_date
+                write_date = random_date + timedelta(hours=random.randint(0, 72))
+                
+                self.env.cr.execute(f"""
+                    UPDATE {table_name}
+                    SET create_date = %s, write_date = %s
+                    WHERE id = %s
+                """, (random_date, write_date, record_id))
+            
+            self.env.cr.commit()
+        
+        _logger.info(f"✓ Timestamps updated for {model_name}")
+
+    def _generate_email(self, first_name: str, last_name: str, company_name: str = None) -> str:
+        """Generate a realistic email address."""
+        domains = ['example.com', 'test.com', 'demo.com', 'sample.com', 'mail.com', 
+                   'business.com', 'company.com', 'enterprise.com', 'corp.com', 'inc.com']
+        separators = ['.', '_', '']
+        separator = random.choice(separators)
+        
+        if company_name and random.random() < 0.3:
+            # Use company domain 30% of the time
+            domain = company_name.lower().replace(' ', '').replace(',', '')[:15] + '.com'
+        else:
+            domain = random.choice(domains)
+        
+        return f"{first_name.lower()}{separator}{last_name.lower()}@{domain}"
+
+    def _generate_phone(self) -> str:
+        """Generate a realistic international phone number."""
+        country_codes = ['+1', '+44', '+33', '+49', '+39', '+34', '+31', '+46', '+47', '+81', '+86', '+91']
+        country_code = random.choice(country_codes)
+        
+        if country_code == '+1':
+            # US/Canada format
+            area_code = random.randint(200, 999)
+            exchange = random.randint(200, 999)
+            number = random.randint(1000, 9999)
+            return f"{country_code}-{area_code}-{exchange}-{number}"
+        else:
+            # International format
+            number = ''.join([str(random.randint(0, 9)) for _ in range(9)])
+            return f"{country_code}-{number}"
+
+    def _assign_customer_segment(self, partner):
+        """Assign a customer segment to a partner based on weighted distribution."""
+        rand = random.random()
+        cumulative = 0
+        for segment, config in self.CUSTOMER_SEGMENTS.items():
+            cumulative += config['weight']
+            if rand <= cumulative:
+                return segment
+        return 'small'
+
+    def _ensure_sales_teams(self) -> List[int]:
+        """Ensure sales teams exist, create if needed."""
+        teams = self.env['crm.team'].search([], limit=5)
+        
+        if len(teams) < 3:
+            _logger.info("Creating sales teams...")
+            team_names = ['East Region', 'West Region', 'Central Region', 'Enterprise Sales', 'SMB Sales']
+            for name in team_names[:3]:  # Create at least 3 teams
+                if not self.env['crm.team'].search([('name', '=', name)]):
+                    self.env['crm.team'].create({'name': name})
+            teams = self.env['crm.team'].search([], limit=5)
+            self.env.cr.commit()
+        
+        return teams.ids
+
+    def _ensure_product_catalog(self) -> Dict[str, List[int]]:
+        """
+        Ensure a comprehensive product catalog exists with categories and consistent pricing.
+        Returns dict of category -> list of product IDs.
+        """
+        Product = self.env['product.product']
+        Category = self.env['product.category']
+        
+        # Check if we already have enough products
+        existing_products = Product.search([('sale_ok', '=', True)])
+        if len(existing_products) >= 50:
+            _logger.info(f"Using existing product catalog ({len(existing_products)} products)")
+            # Group by category
+            catalog = {}
+            for product in existing_products:
+                cat_name = product.categ_id.name
+                if cat_name not in catalog:
+                    catalog[cat_name] = []
+                catalog[cat_name].append(product.id)
+            return catalog
+        
+        _logger.info("Creating comprehensive product catalog...")
+        catalog = {}
+        
+        for category_name, products in self.PRODUCT_CATALOG.items():
+            # Create or get category
+            category = Category.search([('name', '=', category_name)], limit=1)
+            if not category:
+                category = Category.create({'name': category_name})
+            
+            category_products = []
+            for product_name, list_price in products:
+                # Check if product exists
+                existing = Product.search([('name', '=', product_name)], limit=1)
+                if existing:
+                    category_products.append(existing.id)
+                    continue
+                
+                # Create product with consistent pricing
+                standard_price = round(list_price * random.uniform(0.3, 0.6), 2)  # 30-60% margin
+                
+                product = Product.create({
+                    'name': product_name,
+                    'type': 'consu',
+                    'categ_id': category.id,
+                    'list_price': list_price,
+                    'standard_price': standard_price,
+                    'sale_ok': True,
+                    'purchase_ok': True,
+                    'default_code': f'PROD-{len(category_products)+1:04d}',
+                })
+                category_products.append(product.id)
+            
+            catalog[category_name] = category_products
+            self.env.cr.commit()
+        
+        total_products = sum(len(prods) for prods in catalog.values())
+        _logger.info(f"✓ Created {total_products} products across {len(catalog)} categories")
+        return catalog
+
+    def _generate_partner_data(self, is_customer: bool = True, is_supplier: bool = False,
+                              segment: str = None) -> Dict[str, Any]:
+        """Generate realistic partner data with customer/supplier flags and segment."""
+        is_company = random.choice([True, False])
+        first_name = random.choice(self.FIRST_NAMES)
+        last_name = random.choice(self.LAST_NAMES)
+        
+        if is_company:
+            company_info = random.choice(self.COMPANIES)
+            company_name = company_info[0] if isinstance(company_info, tuple) else company_info
+            name = company_name
+        else:
+            name = f"{first_name} {last_name}"
+            company_name = None
+        
+        data = {
+            'name': name,
+            'email': self._generate_email(first_name, last_name, company_name),
+            'phone': self._generate_phone(),
+            'street': f"{random.randint(1, 9999)} {random.choice(self.STREETS)}",
+            'city': random.choice(self.CITIES),
+            'zip': f"{random.randint(10000, 99999)}",
+            'country_id': self.env.ref('base.us').id,
+            'is_company': is_company,
+            'comment': f'Customer segment: {segment}' if segment else '',
+        }
+        
+        if is_customer:
+            data['customer_rank'] = 1
+        if is_supplier:
+            data['supplier_rank'] = 1
+            
+        return data
+
+    # Main Generation Methods
+    
+    @api.model
+    def generate_partners(self, count: int = 50000, customer_ratio: float = 0.7, 
+                         supplier_ratio: float = 0.3, batch_size: int = PARTNER_BATCH_SIZE):
+        """
+        Generate large volumes of partner records with realistic segmentation.
+        """
+        _logger.info(f"Starting generation of {count:,} partners in batches of {batch_size}...")
+        _logger.info(f"Customer ratio: {customer_ratio:.0%}, Supplier ratio: {supplier_ratio:.0%}")
+        
+        start_time = datetime.now()
+        Partner = self.env['res.partner']
+        all_partner_ids = []
+        
+        # Process in chunks
+        for i in range(0, count, batch_size):
+            current_batch_size = min(batch_size, count - i)
+            progress = self._get_progress_string(i, count, start_time)
+            _logger.info(f"{progress} Creating partners...")
+            
+            # Prepare batch data
+            partner_data_list = []
+            for j in range(current_batch_size):
+                is_customer = random.random() < customer_ratio
+                is_supplier = random.random() < supplier_ratio
+                if not is_customer and not is_supplier:
+                    is_customer = True
+                
+                # Assign segment for customers
+                segment = None
+                if is_customer:
+                    rand = random.random()
+                    cumulative = 0
+                    for seg_name, seg_config in self.CUSTOMER_SEGMENTS.items():
+                        cumulative += seg_config['weight']
+                        if rand <= cumulative:
+                            segment = seg_name
+                            break
+                    
+                partner_data_list.append(
+                    self._generate_partner_data(is_customer=is_customer, 
+                                               is_supplier=is_supplier,
+                                               segment=segment)
+                )
+            
+            # Bulk create
+            partners = Partner.create(partner_data_list)
+            all_partner_ids.extend(partners.ids)
+            
+            # Commit after each batch
+            self.env.cr.commit()
+        
+        # Update timestamps to spread dates
+        self._update_timestamps_sql('res.partner', all_partner_ids)
+        
+        # Note: Partners aren't auto-archived as they're referenced by orders/invoices
+        # but we log a warning if count exceeds UI-friendly limits
+        total_partners = Partner.search_count([])
+        if total_partners > MAX_ACTIVE_PARTNERS:
+            _logger.warning(f"Total partners ({total_partners:,}) exceeds recommended limit ({MAX_ACTIVE_PARTNERS:,}) - UI may be slow")
+        
+        _logger.info(f"✓ Successfully generated {len(all_partner_ids):,} partners")
+        return Partner.browse(all_partner_ids)
+
+    @api.model
+    def generate_crm_leads(self, count: int = 50000, batch_size: int = LEAD_BATCH_SIZE):
+        """
+        Generate CRM leads and opportunities with realistic fields.
+        """
+        _logger.info(f"Starting generation of {count:,} CRM leads in batches of {batch_size}...")
+        
+        start_time = datetime.now()
+        main_company = self.env.company
+        
+        # Get existing customers
+        partners = self.env['res.partner'].search([
+            ('customer_rank', '>', 0),
+            '|', ('company_id', '=', False), ('company_id', '=', main_company.id)
+        ], limit=100000)
+        partner_ids = partners.ids if partners else []
+        
+        # Get CRM stages
+        stages = self.env['crm.stage'].search([])
+        stage_ids = stages.ids if stages else []
+        
+        # Get sales teams
+        team_ids = self._ensure_sales_teams()
+        
+        # Get users for assignment
+        users = self.env['res.users'].search([('share', '=', False)])
+        user_ids = users.ids if users else []
+        
+        Lead = self.env['crm.lead']
+        all_lead_ids = []
+        
+        # Process in chunks
+        for i in range(0, count, batch_size):
+            current_batch_size = min(batch_size, count - i)
+            progress = self._get_progress_string(i, count, start_time)
+            _logger.info(f"{progress} Creating CRM leads...")
+            
+            # Prepare batch data
+            lead_data_list = []
+            for j in range(current_batch_size):
+                lead_type = random.choice(['lead', 'opportunity'])
+                
+                lead_data = {
+                    'name': random.choice(self.LEAD_NAMES),
+                    'type': lead_type,
+                    'expected_revenue': round(random.uniform(1000.0, 500000.0), 2),
+                    'probability': random.choice([10, 25, 50, 75, 90, 100]),
+                    'priority': random.choice(['0', '1', '2', '3']),
+                    'date_open': self._random_date_within(180),
+                }
+                
+                # Link to partner 70% of the time
+                if partner_ids and random.random() < 0.7:
+                    lead_data['partner_id'] = random.choice(partner_ids)
+                
+                # Assign stage
+                if stage_ids:
+                    lead_data['stage_id'] = random.choice(stage_ids)
+                
+                # Assign to sales team
+                if team_ids:
+                    lead_data['team_id'] = random.choice(team_ids)
+                
+                # Assign to salesperson
+                if user_ids:
+                    lead_data['user_id'] = random.choice(user_ids)
+                
+                # Add deadline for opportunities
+                if lead_type == 'opportunity' and random.random() < 0.6:
+                    lead_data['date_deadline'] = self._random_date_within(180, include_future=True, future_days=30)
+                
+                lead_data_list.append(lead_data)
+            
+            # Bulk create
+            leads = Lead.create(lead_data_list)
+            all_lead_ids.extend(leads.ids)
+            
+            # Commit after each batch
+            self.env.cr.commit()
+        
+        # Update timestamps
+        self._update_timestamps_sql('crm.lead', all_lead_ids)
+        
+        # Auto-archive old leads to prevent UI performance issues
+        self._archive_old_records('crm.lead', MAX_ACTIVE_LEADS, 'create_date')
+        
+        _logger.info(f"✓ Successfully generated {len(all_lead_ids):,} CRM leads")
+        return Lead.browse(all_lead_ids)
+
+    @api.model
+    def generate_sales_orders(self, count: int = 200000, lines_per_order_min: int = 1,
+                             lines_per_order_max: int = 5, batch_size: int = SALE_ORDER_BATCH_SIZE,
+                             link_to_opportunities: bool = True):
+        """
+        Generate sales orders with realistic fields, linked to opportunities.
+        """
+        _logger.info(f"Starting generation of {count:,} sales orders in batches of {batch_size}...")
+        
+        start_time = datetime.now()
+        main_company = self.env.company
+        
+        # Get customers with segments
+        partners = self.env['res.partner'].search([
+            ('customer_rank', '>', 0),
+            '|', ('company_id', '=', False), ('company_id', '=', main_company.id)
+        ], limit=100000)
+        
+        if not partners:
+            _logger.error("No customers found. Please generate partners first.")
+            return self.env['sale.order']
+        
+        # Organize partners by segment (based on comment field)
+        partner_segments = {'small': [], 'medium': [], 'large': []}
+        for partner in partners:
+            segment = 'small'  # default
+            if partner.comment and 'segment:' in partner.comment:
+                segment = partner.comment.split('segment:')[1].strip().split()[0]
+            partner_segments.get(segment, partner_segments['small']).append(partner.id)
+        
+        _logger.info(f"Customer segments: Small={len(partner_segments['small'])}, "
+                    f"Medium={len(partner_segments['medium'])}, Large={len(partner_segments['large'])}")
+        
+        # Get opportunities for linking (30% conversion rate)
+        opportunities = []
+        if link_to_opportunities:
+            opportunities = self.env['crm.lead'].search([
+                ('type', '=', 'opportunity'),
+                ('probability', '>=', 50)
+            ], limit=int(count * 0.3))
+        
+        # Ensure product catalog
+        product_catalog = self._ensure_product_catalog()
+        all_product_ids = []
+        for cat_products in product_catalog.values():
+            all_product_ids.extend(cat_products)
+        
+        # Get sales teams and users
+        team_ids = self._ensure_sales_teams()
+        users = self.env['res.users'].search([('share', '=', False)])
+        user_ids = users.ids if users else []
+        
+        # Get payment terms
+        payment_terms = self.env['account.payment.term'].search([])
+        payment_term_ids = payment_terms.ids if payment_terms else []
+        
+        SaleOrder = self.env['sale.order']
+        all_order_ids = []
+        opportunity_index = 0
+        
+        # Process in chunks
+        for i in range(0, count, batch_size):
+            current_batch_size = min(batch_size, count - i)
+            progress = self._get_progress_string(i, count, start_time)
+            _logger.info(f"{progress} Creating sales orders...")
+            
+            # Prepare batch data
+            order_data_list = []
+            for j in range(current_batch_size):
+                # Select partner based on segment distribution (80/20 rule)
+                segment = random.choices(
+                    list(self.CUSTOMER_SEGMENTS.keys()),
+                    weights=[seg['order_frequency'] for seg in self.CUSTOMER_SEGMENTS.values()]
+                )[0]
+                
+                segment_partners = partner_segments.get(segment, partner_segments['small'])
+                if not segment_partners:
+                    segment_partners = partner_segments['small']
+                
+                partner_id = random.choice(segment_partners)
+                order_date = self._random_date_within(180)
+                
+                # Determine order value based on segment
+                segment_config = self.CUSTOMER_SEGMENTS[segment]
+                target_value = random.uniform(segment_config['order_value_min'], 
+                                            segment_config['order_value_max'])
+                
+                # Generate order lines to reach target value
+                num_lines = random.randint(lines_per_order_min, lines_per_order_max)
+                order_lines = []
+                
+                for line_num in range(num_lines):
+                    product_id = random.choice(all_product_ids)
+                    product = self.env['product.product'].browse(product_id)
+                    
+                    # Use product's list price with small variation
+                    price_variation = random.uniform(0.95, 1.05)
+                    price = round(product.list_price * price_variation, 2)
+                    
+                    # Calculate quantity to reach target value
+                    if line_num == 0:
+                        base_qty = int(target_value / (price * num_lines))
+                        quantity = max(1, base_qty + random.randint(-2, 5))
+                    else:
+                        quantity = random.randint(1, 20)
+                    
+                    # Apply discount (0-30% for large orders)
+                    discount = 0
+                    if segment == 'large' and random.random() < 0.5:
+                        discount = random.uniform(5, 30)
+                    elif segment == 'medium' and random.random() < 0.3:
+                        discount = random.uniform(5, 15)
+                    
+                    order_lines.append((0, 0, {
+                        'product_id': product_id,
+                        'product_uom_qty': quantity,
+                        'price_unit': price,
+                        'discount': discount,
+                    }))
+                
+                order_data = {
+                    'partner_id': partner_id,
+                    'date_order': order_date,
+                    'order_line': order_lines,
+                    'note': f'Generated bulk data - Segment: {segment}',
+                }
+                
+                # Link to opportunity 30% of the time
+                if opportunities and opportunity_index < len(opportunities) and random.random() < 0.3:
+                    order_data['opportunity_id'] = opportunities[opportunity_index].id
+                    opportunity_index += 1
+                
+                # Assign sales team and user
+                if team_ids:
+                    order_data['team_id'] = random.choice(team_ids)
+                if user_ids:
+                    order_data['user_id'] = random.choice(user_ids)
+                
+                # Assign payment terms
+                if payment_term_ids:
+                    order_data['payment_term_id'] = random.choice(payment_term_ids)
+                
+                order_data_list.append(order_data)
+            
+            # Bulk create
+            orders = SaleOrder.create(order_data_list)
+            
+            # Confirm orders based on realistic distribution
+            # 70% confirmed, 20% draft, 10% cancelled
+            for order in orders:
+                rand = random.random()
+                if rand < 0.70:
+                    try:
+                        order.action_confirm()
+                    except Exception as e:
+                        _logger.debug(f"Could not confirm order: {e}")
+                elif rand > 0.90:
+                    try:
+                        order.action_cancel()
+                    except Exception as e:
+                        _logger.debug(f"Could not cancel order: {e}")
+            
+            all_order_ids.extend(orders.ids)
+            
+            # Commit after each batch
+            self.env.cr.commit()
+        
+        # Update timestamps
+        self._update_timestamps_sql('sale.order', all_order_ids)
+        
+        # Auto-archive old draft/cancelled orders to keep UI responsive
+        # Only archive draft and cancelled orders, keep sale/done orders active
+        total_orders = SaleOrder.search_count([])
+        if total_orders > MAX_ACTIVE_ORDERS:
+            draft_cancelled = SaleOrder.search(
+                [('state', 'in', ['draft', 'cancel'])],
+                order='create_date asc',
+                limit=total_orders - MAX_ACTIVE_ORDERS
+            )
+            if draft_cancelled:
+                _logger.info(f"Auto-archiving {len(draft_cancelled)} old draft/cancelled sales orders...")
+                draft_cancelled.write({'active': False})
+                self.env.cr.commit()
+        
+        _logger.info(f"✓ Successfully generated {len(all_order_ids):,} sales orders")
+        return SaleOrder.browse(all_order_ids)
+
+    @api.model
+    def generate_purchase_orders(self, count: int = 100000, lines_per_order_min: int = 1,
+                                lines_per_order_max: int = 5, batch_size: int = PURCHASE_ORDER_BATCH_SIZE):
+        """Generate purchase orders with realistic fields."""
+        _logger.info(f"Starting generation of {count:,} purchase orders in batches of {batch_size}...")
+        
+        start_time = datetime.now()
+        main_company = self.env.company
+        
+        # Get suppliers
+        partners = self.env['res.partner'].search([
+            ('supplier_rank', '>', 0),
+            '|', ('company_id', '=', False), ('company_id', '=', main_company.id)
+        ], limit=100000)
+        
+        if not partners:
+            _logger.error("No suppliers found. Please generate partners with supplier flag first.")
+            return self.env['purchase.order']
+        
+        partner_ids = partners.ids
+        
+        # Ensure product catalog
+        product_catalog = self._ensure_product_catalog()
+        all_product_ids = []
+        for cat_products in product_catalog.values():
+            all_product_ids.extend(cat_products)
+        
+        PurchaseOrder = self.env['purchase.order']
+        all_order_ids = []
+        
+        # Process in chunks
+        for i in range(0, count, batch_size):
+            current_batch_size = min(batch_size, count - i)
+            progress = self._get_progress_string(i, count, start_time)
+            _logger.info(f"{progress} Creating purchase orders...")
+            
+            order_data_list = []
+            for j in range(current_batch_size):
+                partner_id = random.choice(partner_ids)
+                order_date = self._random_date_within(180)
+                
+                num_lines = random.randint(lines_per_order_min, lines_per_order_max)
+                order_lines = []
+                
+                for line_num in range(num_lines):
+                    product_id = random.choice(all_product_ids)
+                    product = self.env['product.product'].browse(product_id)
+                    
+                    # Use product's cost with variation
+                    price_variation = random.uniform(0.9, 1.1)
+                    price = round(product.standard_price * price_variation, 2)
+                    quantity = random.randint(10, 200)
+                    
+                    order_lines.append((0, 0, {
+                        'product_id': product_id,
+                        'product_qty': quantity,
+                        'price_unit': price,
+                        'date_planned': order_date + timedelta(days=random.randint(7, 30)),
+                    }))
+                
+                order_data = {
+                    'partner_id': partner_id,
+                    'date_order': order_date,
+                    'order_line': order_lines,
+                }
+                
+                order_data_list.append(order_data)
+            
+            # Bulk create
+            orders = PurchaseOrder.create(order_data_list)
+            
+            # Confirm orders - 70% confirmed, 30% draft
+            for order in orders:
+                if random.random() < 0.70:
+                    try:
+                        order.button_confirm()
+                    except Exception as e:
+                        _logger.debug(f"Could not confirm purchase order: {e}")
+            
+            all_order_ids.extend(orders.ids)
+            self.env.cr.commit()
+        
+        # Update timestamps
+        self._update_timestamps_sql('purchase.order', all_order_ids)
+        
+        # Auto-archive old draft/cancelled purchase orders
+        total_orders = PurchaseOrder.search_count([])
+        if total_orders > MAX_ACTIVE_ORDERS:
+            draft_cancelled = PurchaseOrder.search(
+                [('state', 'in', ['draft', 'cancel'])],
+                order='create_date asc',
+                limit=total_orders - MAX_ACTIVE_ORDERS
+            )
+            if draft_cancelled:
+                _logger.info(f"Auto-archiving {len(draft_cancelled)} old draft/cancelled purchase orders...")
+                draft_cancelled.write({'active': False})
+                self.env.cr.commit()
+        
+        _logger.info(f"✓ Successfully generated {len(all_order_ids):,} purchase orders")
+        return PurchaseOrder.browse(all_order_ids)
+
+    @api.model
+    def generate_invoices_from_orders(self, count: int = 150000, batch_size: int = INVOICE_BATCH_SIZE):
+        """
+        Generate invoices linked to sales and purchase orders (more realistic).
+        """
+        _logger.info(f"Starting generation of {count:,} invoices from orders...")
+        
+        start_time = datetime.now()
+        
+        # Get confirmed sale orders without invoices
+        sale_orders = self.env['sale.order'].search([
+            ('state', 'in', ['sale', 'done']),
+        ], limit=int(count * 0.6))
+        
+        # Get confirmed purchase orders without invoices  
+        purchase_orders = self.env['purchase.order'].search([
+            ('state', 'in', ['purchase', 'done']),
+        ], limit=int(count * 0.4))
+        
+        _logger.info(f"Found {len(sale_orders)} sale orders and {len(purchase_orders)} purchase orders")
+        
+        all_invoice_ids = []
+        created_count = 0
+        
+        # Create invoices from sale orders
+        for i in range(0, len(sale_orders), 50):
+            batch = sale_orders[i:i+50]
+            progress = self._get_progress_string(created_count, count, start_time)
+            _logger.info(f"{progress} Creating customer invoices...")
+            
+            for order in batch:
+                if created_count >= count * 0.6:
+                    break
+                    
+                try:
+                    # Create invoice from order
+                    invoice = order._create_invoices()
+                    if invoice:
+                        all_invoice_ids.extend(invoice.ids)
+                        created_count += len(invoice)
+                        
+                        # Post some invoices (50%)
+                        if random.random() < 0.5:
+                            invoice.action_post()
+                            
+                            # Register payment for 30% of posted invoices
+                            if random.random() < 0.3:
+                                payment_date = invoice.invoice_date + timedelta(days=random.randint(1, 30))
+                                self._register_payment_simple(invoice, payment_date)
+                except Exception as e:
+                    _logger.debug(f"Could not create invoice from sale order: {e}")
+            
+            self.env.cr.commit()
+        
+        # Create invoices from purchase orders
+        for i in range(0, len(purchase_orders), 50):
+            batch = purchase_orders[i:i+50]
+            progress = self._get_progress_string(created_count, count, start_time)
+            _logger.info(f"{progress} Creating vendor bills...")
+            
+            for order in batch:
+                if created_count >= count:
+                    break
+                    
+                try:
+                    # Create bill from order
+                    invoice = order.action_create_invoice()
+                    if invoice:
+                        all_invoice_ids.append(invoice.id if isinstance(invoice, int) else invoice)
+                        created_count += 1
+                        
+                        # Post some bills (50%)
+                        if random.random() < 0.5:
+                            invoice_rec = self.env['account.move'].browse(invoice.id if isinstance(invoice, int) else invoice)
+                            invoice_rec.action_post()
+                except Exception as e:
+                    _logger.debug(f"Could not create bill from purchase order: {e}")
+            
+            self.env.cr.commit()
+        
+        # Update timestamps
+        self._update_timestamps_sql('account.move', all_invoice_ids)
+        
+        # Auto-archive old draft invoices to keep UI responsive
+        AccountMove = self.env['account.move']
+        total_invoices = AccountMove.search_count([('move_type', 'in', ['out_invoice', 'in_invoice'])])
+        if total_invoices > MAX_ACTIVE_INVOICES:
+            draft_invoices = AccountMove.search(
+                [('move_type', 'in', ['out_invoice', 'in_invoice']), ('state', '=', 'draft')],
+                order='create_date asc',
+                limit=total_invoices - MAX_ACTIVE_INVOICES
+            )
+            if draft_invoices:
+                _logger.info(f"Auto-archiving {len(draft_invoices)} old draft invoices...")
+                # Cancel first, then archive (draft invoices can't be directly archived)
+                try:
+                    draft_invoices.button_cancel()
+                except:
+                    pass  # Some may not be cancellable
+                draft_invoices.write({'active': False})
+                self.env.cr.commit()
+        
+        _logger.info(f"✓ Successfully generated {len(all_invoice_ids):,} invoices from orders")
+        return self.env['account.move'].browse(all_invoice_ids)
+
+    def _register_payment_simple(self, invoice, payment_date):
+        """Register payment for invoice (simplified, sets payment_state only)."""
+        try:
+            # Just mark as paid without complex reconciliation
+            invoice.write({
+                'payment_state': 'paid',
+            })
+        except Exception as e:
+            _logger.debug(f"Could not register payment: {e}")
+
+    @api.model
+    def run_full_population(self,
+                           partner_count: int = 50000,
+                           lead_count: int = 50000,
+                           sale_order_count: int = 200000,
+                           purchase_order_count: int = 100000,
+                           invoice_count: int = 150000):
+        """Master method to orchestrate full data population with improvements."""
+        _logger.info("=" * 80)
+        _logger.info("STARTING FULL BULK DATA POPULATION (IMPROVED)")
+        _logger.info("=" * 80)
+        
+        overall_start = datetime.now()
+        results = {}
+        
+        # Step 1: Generate partners (customers and suppliers)
+        _logger.info("\n[1/5] Generating Partners...")
+        partners = self.generate_partners(
+            count=partner_count,
+            customer_ratio=0.7,
+            supplier_ratio=0.3
+        )
+        results['partners'] = partners
+        
+        # Step 2: Generate CRM leads
+        _logger.info("\n[2/5] Generating CRM Leads...")
+        leads = self.generate_crm_leads(count=lead_count)
+        results['leads'] = leads
+        
+        # Step 3: Generate sales orders (linked to opportunities)
+        _logger.info("\n[3/5] Generating Sales Orders...")
+        sales = self.generate_sales_orders(count=sale_order_count, link_to_opportunities=True)
+        results['sales_orders'] = sales
+        
+        # Step 4: Generate purchase orders
+        _logger.info("\n[4/5] Generating Purchase Orders...")
+        purchases = self.generate_purchase_orders(count=purchase_order_count)
+        results['purchase_orders'] = purchases
+        
+        # Step 5: Generate invoices from orders
+        _logger.info("\n[5/5] Generating Invoices from Orders...")
+        invoices = self.generate_invoices_from_orders(count=invoice_count)
+        results['invoices'] = invoices
+        
+        total_time = (datetime.now() - overall_start).total_seconds()
+        
+        _logger.info("\n" + "=" * 80)
+        _logger.info("BULK DATA POPULATION COMPLETE!")
+        _logger.info("=" * 80)
+        _logger.info(f"Partners created:        {len(partners):>10,}")
+        _logger.info(f"CRM Leads created:       {len(leads):>10,}")
+        _logger.info(f"Sales Orders created:    {len(sales):>10,}")
+        _logger.info(f"Purchase Orders created: {len(purchases):>10,}")
+        _logger.info(f"Invoices created:        {len(invoices):>10,}")
+        _logger.info(f"\nTotal time: {int(total_time//60)}m {int(total_time%60)}s")
+        _logger.info("=" * 80)
+        
+        return results
+
+
+class BulkDataPopulatorWizard(models.TransientModel):
+    """Wizard interface for bulk data generation with UI controls."""
+    _name = 'bulk.data.populator.wizard'
+    _description = 'Bulk Data Populator Wizard'
+
+    profile = fields.Selection([
+        ('small', 'Small (Test) - ~10K records'),
+        ('medium', 'Medium (Demo) - ~100K records'),
+        ('large', 'Large (Stress Test) - ~500K records'),
+        ('custom', 'Custom - Specify counts below'),
+    ], string='Data Profile', default='medium', required=True)
+
+    partner_count = fields.Integer(string='Partners', default=10000)
+    lead_count = fields.Integer(string='CRM Leads', default=10000)
+    sale_order_count = fields.Integer(string='Sales Orders', default=50000)
+    purchase_order_count = fields.Integer(string='Purchase Orders', default=20000)
+    invoice_count = fields.Integer(string='Invoices', default=30000)
+
+    generate_partners = fields.Boolean(string='Generate Partners', default=True)
+    generate_leads = fields.Boolean(string='Generate CRM Leads', default=True)
+    generate_sales = fields.Boolean(string='Generate Sales Orders', default=True)
+    generate_purchases = fields.Boolean(string='Generate Purchase Orders', default=True)
+    generate_invoices = fields.Boolean(string='Generate Invoices', default=True)
+
+    @api.onchange('profile')
+    def _onchange_profile(self):
+        """Update counts based on profile selection."""
+        if self.profile == 'small':
+            self.partner_count = 500
+            self.lead_count = 300  # Will keep 300 active, auto-archive excess
+            self.sale_order_count = 1000
+            self.purchase_order_count = 500
+            self.invoice_count = 800
+        elif self.profile == 'medium':
+            self.partner_count = 5000
+            self.lead_count = 2000  # Will auto-archive to keep UI responsive
+            self.sale_order_count = 10000
+            self.purchase_order_count = 5000
+            self.invoice_count = 8000
+        elif self.profile == 'large':
+            self.partner_count = 20000
+            self.lead_count = 10000  # Auto-archiving keeps active count manageable
+            self.sale_order_count = 50000
+            self.purchase_order_count = 25000
+            self.invoice_count = 40000
+
+    def action_run_population(self):
+        """Execute the bulk data population based on wizard settings."""
+        self.ensure_one()
+        
+        populator = self.env['bulk.data.populator']
+        
+        _logger.info("Starting bulk data population from wizard...")
+        _logger.info(f"Profile: {self.profile}")
+        
+        if self.generate_partners:
+            populator.generate_partners(count=self.partner_count)
+        
+        if self.generate_leads:
+            populator.generate_crm_leads(count=self.lead_count)
+        
+        if self.generate_sales:
+            populator.generate_sales_orders(count=self.sale_order_count)
+        
+        if self.generate_purchases:
+            populator.generate_purchase_orders(count=self.purchase_order_count)
+        
+        if self.generate_invoices:
+            populator.generate_invoices_from_orders(count=self.invoice_count)
+        
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': 'Bulk Data Population Complete!',
+                'message': 'All requested data has been generated successfully.',
+                'type': 'success',
+                'sticky': False,
+            }
+        }

@@ -1,5 +1,3 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_bulk_data_populator,access_bulk_data_populator,model_bulk_data_populator,base.group_system,1,1,1,1
-access_bulk_data_populator_wizard,access_bulk_data_populator_wizard,model_bulk_data_populator_wizard,base.group_system,1,1,1,1
-access_bulk_data_populator_user,access_bulk_data_populator_user,model_bulk_data_populator,base.group_user,1,0,0,0
-access_bulk_data_populator_wizard_user,access_bulk_data_populator_wizard_user,model_bulk_data_populator_wizard,base.group_user,1,1,1,1
+access_bulk_data_populator_user,access_bulk_data_populator_user,model_bulk_data_populator,base.group_user,1,1,1,1

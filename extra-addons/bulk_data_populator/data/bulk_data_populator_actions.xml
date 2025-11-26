@@ -3,7 +3,7 @@
     <!-- Action to open the wizard -->
     <record id="action_bulk_data_populator_wizard" model="ir.actions.act_window">
         <field name="name">Bulk Data Populator</field>
-        <field name="res_model">bulk.data.populator.wizard</field>
+        <field name="res_model">bulk.data.populator</field>
         <field name="view_mode">form</field>
         <field name="target">new</field>
     </record>

@@ -35,6 +35,9 @@ NC='\033[0m' # No Color
 
 # Configuration
 export PROJECT="${1:-odoo1}"
+export PORT="${PORT:-8069}"  # Use environment variable or default
+export ODOO_VERSION="${ODOO_VERSION:-17}"  # Use environment variable or default
+export DB_NAME="db_${PROJECT}"
 DOCKER_CONTAINER="${PROJECT}_app"
 DATABASE_NAME="db_${PROJECT}"
 SCRIPT_PATH="run_populator.py"

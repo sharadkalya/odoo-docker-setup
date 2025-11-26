@@ -1,3 +1,3 @@
 # -*- coding: utf-8 -*-
 
-from . import bulk_populator
+from . import bulk_populator_controller

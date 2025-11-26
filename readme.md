@@ -1,358 +1,229 @@
-# Bulk Data Populator - Usage Guide
+# Odoo Bulk Data Populator
 
-This Odoo module generates large volumes of realistic ERP demo data for testing, demos, and stress testing your external sync/dashboard systems.
+Docker-based Odoo 17 setup with a modular bulk data generator for creating realistic ERP demo data.
 
-## 📋 Prerequisites
+## What It Does
 
-Before you start, ensure:
-- ✅ Docker is running: `docker ps`
-- ✅ Odoo container is up: `docker compose up -d`
-- ✅ Database `odoo_db` exists (default from docker-compose.yml)
-- ✅ Odoo accessible at http://localhost:8069
-- ✅ Required apps installed: **CRM, Sales, Purchase, Accounting**
+Generates large volumes of realistic business data:
+- **Sales Users** - Multiple salespersons with proper permissions
+- **Partners** - Customers (70%) and suppliers (30%) with contact details
+- **CRM Leads** - Leads and opportunities with realistic stages
+- **Sales Orders** - Orders with line items, distributed across users, various states
+- **Purchase Orders** - POs linked to suppliers with source documents
+- **Invoices** - Customer invoices and vendor bills (80% posted with numbers)
+- **Payments** - Payment records reconciled with 60% of invoices
 
----
+## Prerequisites
 
-## 🚀 Quick Start (3 Steps)
+- Docker and Docker Compose installed
+- 8GB+ RAM allocated to Docker (16GB for large datasets)
+- Odoo accessible at `http://localhost:8069`
 
-### Step 1: Install Required Odoo Apps
+## Quick Start
 
-Open http://localhost:8069 and install these apps:
-1. **CRM** (Customer Relationship Management)
-2. **Sales Management**
-3. **Purchase Management**
-4. **Accounting**
-
-### Step 2: Install the Bulk Data Populator Module
-
-**First, make the module visible:**
-
-1. **Enable Developer Mode**:
-   - Go to **Settings** → Scroll to bottom → Click **Activate the developer mode**
-   - Or add `?debug=1` to URL: `http://localhost:8069/web?debug=1`
-
-2. **Update Apps List**:
-   - Go to **Apps** menu
-   - Click **Update Apps List** (⋯ menu in top-right corner)
-   - Click **Update** in the popup
-
-3. **Find and Install**:
-   - **Remove the "Apps" filter** - Click the ❌ next to "Apps" filter to see ALL modules
-   - Search for "**Bulk Data Populator**" or just "**bulk**"
-   - Click **Install**
-
-**If still not visible**, restart Odoo:
-```bash
-docker compose restart odoo-app
-```
-Then repeat steps 2-3 above.
-
-### Step 3: Generate Data (Choose One Method)
-
-#### 🎨 Method A: UI Wizard (Easiest)
-
-1. Go to **Settings** → **Bulk Data Tools** → **Generate Demo Data**
-2. Select a profile:
-   - **Small**: ~10K records (2-5 min) - Quick test
-   - **Medium**: ~100K records (15-30 min) - Demo
-   - **Large**: ~500K+ records (1-3 hrs) - Stress test
-3. Toggle which data types to generate
-4. Click **Run Bulk Population**
-
-#### 🤖 Method B: Shell Script (Recommended)
+### 1. Start Odoo
 
 ```bash
-# From odoo-local/ directory
-docker exec -i odoo-app python3 /usr/bin/odoo shell -d odoo_db \
-  --db_host=odoo-db --db_port=5432 \
-  --db_user=odoo --db_password=odoo \
-  < run_via_shell.py
+./run-instance.sh odoo 8069 17
 ```
 
-This will:
-- ✅ Connect to the Odoo database
-- ✅ Run the Medium profile by default
-- ✅ Generate ~100K records in 15-30 minutes
-- ✅ Show progress logs in real-time
+Wait 30 seconds for Odoo to fully start.
 
-To change profile, edit `run_via_shell.py` and change `PROFILE = 'medium'` to `'small'` or `'large'`
+### 2. Install Required Apps
 
----
+Open `http://localhost:8069` and install:
+- CRM
+- Sales Management  
+- Purchase Management
+- Accounting
 
-## 📊 What Gets Generated
+### 3. Install Bulk Data Populator Module
 
-### Data Types
+1. Enable Developer Mode: **Settings** → Activate developer mode
+2. **Apps** → **⋮** → **Update Apps List**
+3. Remove "Apps" filter, search "**Bulk Data Populator**", click **Install**
 
-| Type | Default Count | Description |
-|------|---------------|-------------|
-| **Partners** | 50,000 | Customers (70%) + Suppliers (30%) with contact info |
-| **CRM Leads** | 50,000 | Leads and opportunities linked to customers |
-| **Sales Orders** | 200,000 | Orders with 1-5 line items, various states |
-| **Purchase Orders** | 100,000 | POs linked to suppliers |
-| **Invoices** | 150,000 | Customer invoices (60%) + vendor bills (40%) |
+### 4. Generate Data
 
-### Profile Details
+**Via UI (Easiest):**
+- **Settings** → **Bulk Data Tools** → **Generate Demo Data**
+- Choose profile: Small (100 each) / Medium (5K-10K) / Large (20K-50K)
+- Click **Run Bulk Population**
 
-**Small Profile** (~10K records, 2-5 min)
-```
-Partners:         1,000
-CRM Leads:        1,000
-Sales Orders:     5,000
-Purchase Orders:  2,000
-Invoices:         3,000
-```
-
-**Medium Profile** (~100K records, 15-30 min)
-```
-Partners:        10,000
-CRM Leads:       10,000
-Sales Orders:    50,000
-Purchase Orders: 20,000
-Invoices:        30,000
-```
-
-**Large Profile** (~500K+ records, 1-3 hrs)
-```
-Partners:        50,000
-CRM Leads:       50,000
-Sales Orders:   200,000
-Purchase Orders:100,000
-Invoices:       150,000
-```
-
----
-
-## 🔍 Verify Generated Data
-
-### Check in Odoo UI
-
-- **Contacts**: See thousands of customers and suppliers
-- **CRM → Leads**: Opportunities with various stages
-- **Sales → Orders**: Orders in different states (draft, sale, cancel)
-- **Purchase → Orders**: Purchase orders linked to suppliers (draft, purchase, cancel)
-- **Accounting → Invoices**: Customer and vendor invoices
-
-### Check via Shell
-
+**Via Script (Recommended for large volumes):**
 ```bash
-docker exec -it odoo-app python3 /usr/bin/odoo shell -d odoo_db \
-  --db_host=odoo-db --db_port=5432 \
-  --db_user=odoo --db_password=odoo
+cd test-scripts
+python3 run_populator.py
 ```
 
-Then run:
-```python
-# Count records
-env['res.partner'].search_count([('customer_rank', '>', 0)])  # Customers
-env['res.partner'].search_count([('supplier_rank', '>', 0)])  # Suppliers
-env['crm.lead'].search_count([])                              # Leads
-env['sale.order'].search_count([])                            # Sales orders
-env['purchase.order'].search_count([])                        # Purchase orders
-env['account.move'].search_count([('move_type', '=', 'out_invoice')])  # Invoices
+## Available Scripts
 
-# View sample data
-partner = env['res.partner'].search([('customer_rank', '>', 0)], limit=1)
-print(f"Sample: {partner.name}, {partner.email}, {partner.city}")
+All test scripts are in `test-scripts/` directory:
 
-exit()  # Exit shell
-```
+### Core Scripts
 
----
-
-## 📝 Customize Generation
-
-### Option 1: Edit run_via_shell.py
-
-Open `run_via_shell.py` and change the profile:
-
-```python
-# Change profile to:
-PROFILE = 'small'   # or 'medium' or 'large'
-```
-
-Or use the UI wizard with Custom profile to set exact counts.
-
-Then run:
+**`test_bulk_generator.py`** - Quick test with 100 records per module
 ```bash
-docker exec -i odoo-app python3 /usr/bin/odoo shell -d odoo_db \
-  --db_host=odoo-db --db_port=5432 \
-  --db_user=odoo --db_password=odoo \
-  < run_via_shell.py
+cd test-scripts
+python3 test_bulk_generator.py
 ```
+Takes ~15 seconds. Validates all generators work correctly.
 
-### Option 2: Use Odoo Shell Directly
-
+**`run_populator.py`** - Run with custom profile
 ```bash
-docker exec -it odoo-app python3 /usr/bin/odoo shell -d odoo_db \
-  --db_host=odoo-db --db_port=5432 \
-  --db_user=odoo --db_password=odoo
+cd test-scripts
+python3 run_populator.py
 ```
+Edit the file to change profile (small/medium/large) or set custom counts.
 
-```python
-populator = env['bulk.data.populator']
-
-# Generate specific data only
-partners = populator.generate_partners(count=2000)
-leads = populator.generate_crm_leads(count=5000)
-sales = populator.generate_sales_orders(count=10000)
-
-# Or use master method with custom counts
-result = populator.run_full_population(
-    partner_count=5000,
-    lead_count=5000,
-    sale_order_count=20000,
-    purchase_order_count=10000,
-    invoice_count=15000
-)
-```
-
----
-
-## 🔧 Monitoring Progress
-
-### View Logs
-
+**`verify_fixes.py`** - Verify data quality
 ```bash
-# Follow logs in real-time
-docker logs -f odoo-app | grep bulk_data_populator
+cd test-scripts
+python3 verify_fixes.py
 ```
+Checks:
+- Sales orders distributed across multiple users
+- Invoices have payment records
+- Data looks realistic
 
-You'll see:
-```
-INFO bulk_data_populator: Starting generation of 10000 partners...
-INFO bulk_data_populator: Creating partners 1 to 1000...
-INFO bulk_data_populator: Batch complete. Total created: 1000
-```
-
-### Monitor Resources
-
+**`check_generation_status.py`** - Check current data counts
 ```bash
-# In another terminal
-docker stats odoo-app
+cd test-scripts
+python3 check_generation_status.py
 ```
 
-Normal behavior:
-- CPU: 80-100% during generation
-- Memory: Increases gradually, drops after each batch
-
----
-
-## ⚠️ Troubleshooting
-
-### Module Not Found
-
+**`upgrade_module.py`** - Upgrade module after code changes
 ```bash
-# Restart Odoo
-docker compose restart odoo-app
-
-# Then in UI: Apps → Update Apps List
+cd test-scripts
+python3 upgrade_module.py
 ```
 
-### Missing Required Apps
+### Shell Scripts
 
-**Error**: "Model 'crm.lead' not found"  
-**Solution**: Install CRM, Sales, Purchase, Accounting apps
+**`run-instance.sh`** - Start Odoo container
+```bash
+./run-instance.sh <name> <port> <version>
+# Example: ./run-instance.sh odoo 8069 17
+```
 
-### Slow Performance
+**`init_bulk_data.sh`** - Initialize database with bulk data
+```bash
+./init_bulk_data.sh
+```
 
-**Solutions**:
-- Increase Docker memory: Docker Desktop → Settings → Resources
-- Use smaller profile (start with `small`)
-- Run during off-peak hours
+## Data Profiles
 
-### Memory Errors
+**Small (Test)** - ~100 records each, 15 seconds
+- 10 users, 100 partners, 100 leads, 100 sales, 100 POs, 100 invoices
 
-**Solutions**:
-- Increase Docker memory to 8GB+ (16GB for Large profile)
-- Use smaller batch sizes (edit `models/bulk_populator.py`)
+**Medium (Demo)** - ~30K total records, 5-10 minutes  
+- 20 users, 5K partners, 2K leads, 10K sales, 5K POs, 8K invoices
+
+**Large (Stress Test)** - ~150K+ records, 30-60 minutes
+- 50 users, 20K partners, 10K leads, 50K sales, 25K POs, 40K invoices
+
+## Architecture
+
+```
+extra-addons/bulk_data_populator/
+├── generators/               # Modular generators
+│   ├── utils.py             # Common utilities
+│   ├── user_generator.py    # Sales users
+│   ├── partner_generator.py # Customers/suppliers
+│   ├── crm_lead_generator.py
+│   ├── sales_order_generator.py
+│   ├── purchase_order_generator.py
+│   ├── invoice_generator.py
+│   └── payment_generator.py # NEW: Payment reconciliation
+├── models/
+│   └── bulk_populator_controller.py  # Orchestrator
+└── data/                    # UI views and actions
+```
+
+**Key Features:**
+- Per-batch error handling (9000/10000 records saved if batch 6 fails)
+- Only standard Odoo fields (no custom fields)
+- Disables interfering cron jobs during generation
+- Realistic data: UTC timezone, invoice numbers, source documents, varied names
+
+## Monitoring
+
+**View logs:**
+```bash
+docker logs -f odoo_app | grep bulk_data_populator
+```
+
+**Check resource usage:**
+```bash
+docker stats odoo_app
+```
+
+**Verify in Odoo UI:**
+- Contacts → See customers/suppliers
+- Sales → Orders (check different users as salesperson)
+- Accounting → Invoices (check payment column shows "Paid" for ~60%)
+
+## Troubleshooting
+
+**Module not visible:** 
+```bash
+docker restart odoo_app
+# Wait 30 seconds, then: Apps → Update Apps List
+```
+
+**Out of memory:**
+- Increase Docker RAM to 8GB+ (Docker Desktop → Settings → Resources)
 - Use smaller profile
 
----
+**Slow performance:**
+- Start with Small profile to test
+- Monitor with `docker stats odoo_app`
+- Large profile should run at 80-100% CPU
 
-## 📚 Additional Documentation
+## Technical Details
 
-- **Full Guide**: `extra-addons/bulk_data_populator/README.md`
-- **Testing Checklist**: `TESTING_CHECKLIST.md`
-- **Quick Reference**: `QUICKSTART.md`
+- **Batch Processing**: Uses configurable batch sizes (500-1000 records)
+- **Error Recovery**: Continues on failure, logs errors
+- **Performance**: ~1000 partners/min, ~500 orders/min, ~400 invoices/min
+- **Commits**: Per-batch commits for data safety
+- **Standard Fields**: Only uses Odoo's built-in fields
 
----
+## Documentation
 
-## 🎯 Recommended Workflow
+- `ISSUE_RESOLUTION_SUMMARY.md` - Details on user distribution and payment fixes
+- `IMPLEMENTATION_SUMMARY.md` - Technical implementation details  
+- `TESTING_CHECKLIST.md` - Manual testing checklist
+- `STATUS_AND_DATES_SUMMARY.md` - Development timeline
 
-1. **Start Small**: Test with Small profile first via UI wizard
-   - Go to Settings → Bulk Data Tools → Generate Demo Data
-   - Select "Small" profile
-   - Click "Run Bulk Population"
-
-2. **Verify Data**: Check a few records in the UI
-
-3. **Scale Up**: Move to Medium once Small works
-   - Edit `run_via_shell.py` and set `PROFILE = 'medium'`
-   - Run the shell script (see Method B above)
-
-4. **Test Your Systems**: Use the data for sync/dashboard testing
-
-5. **Go Large**: Only if needed for stress testing
-   - Use UI wizard with Large profile
-   - Or edit `run_via_shell.py` and set `PROFILE = 'large'`
-
----
-
-## 💡 Pro Tips
-
-- ✅ Always backup your database before Large profile
-- ✅ Monitor logs during first run
-- ✅ Check Docker has 8GB+ RAM allocated
-- ✅ Don't interrupt generation mid-process
-- ✅ Run Large profile overnight or during off-peak hours
-
----
-
-## 🆘 Quick Commands
+## Quick Commands
 
 ```bash
-# Check Docker status
-docker ps
+# Start Odoo
+./run-instance.sh odoo 8069 17
 
-# Check Odoo logs
-docker logs --tail 100 odoo-app
+# Run quick test (100 records)
+cd test-scripts && python3 test_bulk_generator.py
+
+# Generate medium dataset
+cd test-scripts && python3 run_populator.py
+
+# Verify data quality
+cd test-scripts && python3 verify_fixes.py
+
+# Check logs
+docker logs -f odoo_app
 
 # Restart Odoo
-docker compose restart odoo-app
+docker restart odoo_app
 
-# Enter Odoo shell
-docker exec -it odoo-app python3 /usr/bin/odoo shell -d odoo_db \
-  --db_host=odoo-db --db_port=5432 \
-  --db_user=odoo --db_password=odoo
-
-# Monitor resources
-docker stats odoo-app
-
-# Stop all
+# Stop everything
 docker compose down
 ```
 
----
+## Success Indicators
 
-## ✅ Success Indicators
-
-You'll know it's working when:
-- ✅ No errors in logs
-- ✅ Progress messages appear regularly
-- ✅ Record counts increase in UI
-- ✅ Completes with "SUCCESS" message
-- ✅ Data visible in Contacts, Sales, Purchases
-
----
-
-**🎉 Ready to generate data? Start here:**
-
-Use the UI wizard (easiest): **Settings → Bulk Data Tools → Generate Demo Data**
-
-Or run via shell:
-```bash
-docker exec -i odoo-app python3 /usr/bin/odoo shell -d odoo_db \
-  --db_host=odoo-db --db_port=5432 \
-  --db_user=odoo --db_password=odoo \
-  < run_via_shell.py
-```
+✅ No errors in logs  
+✅ Progress messages appear regularly  
+✅ Sales orders distributed across 10+ users  
+✅ ~60% of invoices show as "Paid"  
+✅ All modules complete with record counts matching expectations
