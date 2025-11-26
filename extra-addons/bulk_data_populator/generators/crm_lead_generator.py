@@ -23,6 +23,10 @@ def generate_crm_leads(env, count=100):
     
     Returns: (list of lead IDs, error message if any)
     """
+    if count <= 0:
+        _logger.info("Skipping CRM lead generation (count=0)")
+        return [], None
+    
     _logger.info(f"Starting generation of {count:,} CRM leads...")
     
     start_time = datetime.now()
@@ -65,9 +69,9 @@ def generate_crm_leads(env, count=100):
             except:
                 pass
     
-    # Update timestamps for successfully created records
+    # Update timestamps for successfully created records (0-180 days)
     if all_lead_ids:
-        utils.update_timestamps_sql(env, 'crm.lead', all_lead_ids)
+        utils.update_timestamps_sql(env, 'crm.lead', all_lead_ids, days_back=180)
         
         # Auto-archive old leads
         utils.archive_old_records(env, 'crm.lead', utils.MAX_ACTIVE_LEADS, 'create_date')

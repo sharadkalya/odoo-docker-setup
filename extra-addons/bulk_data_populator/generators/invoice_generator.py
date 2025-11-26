@@ -17,6 +17,10 @@ def generate_invoices(env, count=100):
     
     Returns: (list of invoice IDs, error message if any)
     """
+    if count <= 0:
+        _logger.info("Skipping invoice generation (count=0)")
+        return [], None
+    
     _logger.info(f"Starting generation of {count:,} invoices...")
     
     start_time = datetime.now()
@@ -56,9 +60,9 @@ def generate_invoices(env, count=100):
         if err:
             errors.append(err)
     
-    # Update timestamps for successfully created invoices
+    # Update timestamps for successfully created invoices (0-180 days)
     if all_invoice_ids:
-        utils.update_timestamps_sql(env, 'account.move', all_invoice_ids)
+        utils.update_timestamps_sql(env, 'account.move', all_invoice_ids, days_back=180)
         
         # Auto-archive old draft invoices
         total_invoices = AccountMove.search_count([('move_type', 'in', ['out_invoice', 'in_invoice'])])

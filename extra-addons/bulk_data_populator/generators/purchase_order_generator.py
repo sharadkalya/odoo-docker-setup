@@ -17,6 +17,10 @@ def generate_purchase_orders(env, count=100):
     
     Returns: (list of order IDs, error message if any)
     """
+    if count <= 0:
+        _logger.info("Skipping purchase order generation (count=0)")
+        return [], None
+    
     _logger.info(f"Starting generation of {count:,} purchase orders...")
     
     start_time = datetime.now()
@@ -71,9 +75,9 @@ def generate_purchase_orders(env, count=100):
             except:
                 pass
     
-    # Update timestamps for successfully created records
+    # Update timestamps for successfully created records (0-180 days)
     if all_order_ids:
-        utils.update_timestamps_sql(env, 'purchase.order', all_order_ids)
+        utils.update_timestamps_sql(env, 'purchase.order', all_order_ids, days_back=180)
         
         # Cancel old draft orders if exceeds limit
         total_orders = PurchaseOrder.search_count([])

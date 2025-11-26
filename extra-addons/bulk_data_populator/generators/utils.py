@@ -148,6 +148,52 @@ def update_timestamps_sql(env, model_name, record_ids, days_back=365):
     _logger.info(f"✓ Timestamps updated for {model_name}")
 
 
+def update_sale_order_line_timestamps_sql(env, line_ids, days_back=180):
+    """
+    Update sale.order.line timestamps to match their parent order's dates
+    This ensures relational integrity where lines are created with/after the order
+    """
+    if not line_ids:
+        return
+    
+    _logger.info(f"Updating timestamps for {len(line_ids)} sale.order.line records...")
+    
+    # Force UTC to avoid timezone issues
+    env.cr.execute("SET TIME ZONE 'UTC'")
+    
+    # Update line dates to be same as or slightly after order dates
+    chunk_size = 10000
+    for i in range(0, len(line_ids), chunk_size):
+        chunk_ids = line_ids[i:i+chunk_size]
+        
+        for line_id in chunk_ids:
+            # Get parent order's create_date
+            env.cr.execute("""
+                SELECT so.create_date 
+                FROM sale_order so
+                INNER JOIN sale_order_line sol ON sol.order_id = so.id
+                WHERE sol.id = %s
+            """, (line_id,))
+            
+            result = env.cr.fetchone()
+            if result:
+                order_date = result[0]
+                # Line created same time or up to 1 hour after order
+                line_create_minutes = random.randint(0, 60)
+                line_create_date = order_date + timedelta(minutes=line_create_minutes)
+                line_write_date = line_create_date + timedelta(hours=random.randint(0, 48))
+                
+                env.cr.execute("""
+                    UPDATE sale_order_line
+                    SET create_date = %s, write_date = %s
+                    WHERE id = %s
+                """, (line_create_date, line_write_date, line_id))
+        
+        env.cr.commit()
+    
+    _logger.info(f"✓ Timestamps updated for sale.order.line")
+
+
 def archive_old_records(env, model_name, max_active, order_field='create_date'):
     """Archive old records to keep active count within UI performance limits"""
     Model = env[model_name]

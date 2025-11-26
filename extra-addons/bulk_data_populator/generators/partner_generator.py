@@ -58,9 +58,9 @@ def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
             except:
                 pass
     
-    # Update timestamps for successfully created records
+    # Update timestamps for successfully created records (0-180 days)
     if all_partner_ids:
-        utils.update_timestamps_sql(env, 'res.partner', all_partner_ids)
+        utils.update_timestamps_sql(env, 'res.partner', all_partner_ids, days_back=180)
     
     # Check if exceeds UI limits
     total_partners = Partner.search_count([])
