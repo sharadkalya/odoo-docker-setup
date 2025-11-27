@@ -34,9 +34,9 @@ def generate_purchase_orders(env, count=100):
         return [], "No suppliers found - generate partners first"
     
     # Get products
-    products = Product.search([('purchase_ok', '=', True)], limit=50)
+    products = Product.search([('purchase_ok', '=', True)], limit=500)
     if not products:
-        return [], "No products found - generate sales orders first"
+        return [], "No products found - generate product templates first"
     
     all_order_ids = []
     failed_batches = 0

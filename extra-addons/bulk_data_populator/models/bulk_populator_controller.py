@@ -10,6 +10,8 @@ from ..generators import (
     utils,
     user_generator,
     partner_generator,
+    product_category_generator,
+    product_template_generator,
     crm_lead_generator,
     sales_order_generator,
     purchase_order_generator,
@@ -45,6 +47,8 @@ class BulkDataPopulatorController(models.TransientModel):
     ], string='Profile', default='small', required=True)
 
     partner_count = fields.Integer('Partners', default=100)
+    product_category_count = fields.Integer('Product Categories', default=50)
+    product_template_count = fields.Integer('Product Templates', default=100)
     lead_count = fields.Integer('CRM Leads', default=100)
     sale_order_count = fields.Integer('Sales Orders', default=100)
     purchase_order_count = fields.Integer('Purchase Orders', default=100)
@@ -57,6 +61,8 @@ class BulkDataPopulatorController(models.TransientModel):
         """Update counts based on profile selection"""
         if self.profile == 'small':
             self.partner_count = 100
+            self.product_category_count = 50
+            self.product_template_count = 100
             self.lead_count = 100
             self.sale_order_count = 100
             self.purchase_order_count = 100
@@ -65,6 +71,8 @@ class BulkDataPopulatorController(models.TransientModel):
             self.payment_ratio = 0.6
         elif self.profile == 'medium':
             self.partner_count = 5000
+            self.product_category_count = 100
+            self.product_template_count = 500
             self.lead_count = 2000
             self.sale_order_count = 10000
             self.purchase_order_count = 5000
@@ -73,6 +81,8 @@ class BulkDataPopulatorController(models.TransientModel):
             self.payment_ratio = 0.6
         elif self.profile == 'large':
             self.partner_count = 20000
+            self.product_category_count = 200
+            self.product_template_count = 1000
             self.lead_count = 10000
             self.sale_order_count = 50000
             self.purchase_order_count = 25000
@@ -122,9 +132,35 @@ class BulkDataPopulatorController(models.TransientModel):
                 errors.append(f"Partners: {error}")
                 _logger.error(f"Partner generation error (continuing): {error}")
 
-            # Step 2: Generate CRM Leads
+            # Step 2: Generate Product Categories
             _logger.info("\n" + "=" * 70)
-            _logger.info("STEP 2: Generating CRM Leads")
+            _logger.info("STEP 2: Generating Product Categories")
+            _logger.info("=" * 70)
+            category_ids, error = product_category_generator.generate_product_categories(
+                self.env,
+                count=self.product_category_count
+            )
+            results['product_categories'] = len(category_ids)
+            if error:
+                errors.append(f"Product Categories: {error}")
+                _logger.error(f"Product category generation error (continuing): {error}")
+
+            # Step 3: Generate Product Templates
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 3: Generating Product Templates")
+            _logger.info("=" * 70)
+            template_ids, error = product_template_generator.generate_product_templates(
+                self.env,
+                count=self.product_template_count
+            )
+            results['product_templates'] = len(template_ids)
+            if error:
+                errors.append(f"Product Templates: {error}")
+                _logger.error(f"Product template generation error (continuing): {error}")
+
+            # Step 4: Generate CRM Leads
+            _logger.info("\n" + "=" * 70)
+            _logger.info("STEP 4: Generating CRM Leads")
             _logger.info("=" * 70)
             lead_ids, error = crm_lead_generator.generate_crm_leads(
                 self.env,
@@ -135,9 +171,9 @@ class BulkDataPopulatorController(models.TransientModel):
                 errors.append(f"CRM Leads: {error}")
                 _logger.error(f"CRM lead generation error (continuing): {error}")
 
-            # Step 3: Generate Sales Orders
+            # Step 5: Generate Sales Orders
             _logger.info("\n" + "=" * 70)
-            _logger.info("STEP 3: Generating Sales Orders")
+            _logger.info("STEP 5: Generating Sales Orders")
             _logger.info("=" * 70)
             order_ids, error = sales_order_generator.generate_sales_orders(
                 self.env,
@@ -148,9 +184,9 @@ class BulkDataPopulatorController(models.TransientModel):
                 errors.append(f"Sales Orders: {error}")
                 _logger.error(f"Sales order generation error (continuing): {error}")
 
-            # Step 4: Generate Purchase Orders
+            # Step 6: Generate Purchase Orders
             _logger.info("\n" + "=" * 70)
-            _logger.info("STEP 4: Generating Purchase Orders")
+            _logger.info("STEP 6: Generating Purchase Orders")
             _logger.info("=" * 70)
             po_ids, error = purchase_order_generator.generate_purchase_orders(
                 self.env,
@@ -161,9 +197,9 @@ class BulkDataPopulatorController(models.TransientModel):
                 errors.append(f"Purchase Orders: {error}")
                 _logger.error(f"Purchase order generation error (continuing): {error}")
 
-            # Step 5: Generate Invoices
+            # Step 7: Generate Invoices
             _logger.info("\n" + "=" * 70)
-            _logger.info("STEP 5: Generating Invoices")
+            _logger.info("STEP 7: Generating Invoices")
             _logger.info("=" * 70)
             invoice_ids, error = invoice_generator.generate_invoices(
                 self.env,
@@ -174,9 +210,9 @@ class BulkDataPopulatorController(models.TransientModel):
                 errors.append(f"Invoices: {error}")
                 _logger.error(f"Invoice generation error (continuing): {error}")
 
-            # Step 6: Generate Payments (after invoices are created)
+            # Step 8: Generate Payments (after invoices are created)
             _logger.info("\n" + "=" * 70)
-            _logger.info("STEP 6: Generating Payments")
+            _logger.info("STEP 8: Generating Payments")
             _logger.info("=" * 70)
             payment_ids, error = payment_generator.generate_payments(
                 self.env,

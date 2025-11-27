@@ -28,10 +28,10 @@ def generate_sales_orders(env, count=100):
     if not customers:
         return [], "No customers found - generate partners first"
     
-    # Ensure product catalog
-    products = _ensure_products(env)
+    # Get existing products (prefer generated ones)
+    products = _get_products(env)
     if not products:
-        return [], "Failed to create products"
+        return [], "No products found - generate product templates first"
     
     all_order_ids = []
     failed_batches = 0
@@ -187,89 +187,54 @@ def _generate_order_data(env, customers, products):
     return data
 
 
-def _ensure_products(env):
-    """Ensure products exist with comprehensive data"""
+def _get_products(env):
+    """Get existing products from database (created by product_template_generator)"""
     Product = env['product.product']
-    products = Product.search([('sale_ok', '=', True)], limit=100)
+    products = Product.search([('sale_ok', '=', True)], limit=500)
     
-    if len(products) < 20:
-        _logger.info("Creating comprehensive product catalog...")
-        
-        # Product categories
-        Category = env['product.category']
-        categories = Category.search([], limit=10)
-        if not categories:
-            categories = Category.create([
-                {'name': 'Electronics'},
-                {'name': 'Office Supplies'},
-                {'name': 'Furniture'},
-                {'name': 'Services'},
-                {'name': 'Software'}
-            ])
+    if len(products) < 10:
+        _logger.warning(f"Only {len(products)} products found. Generate product templates first for better results.")
+        # If no products exist, create a minimal set as fallback
+        if len(products) == 0:
+            _logger.info("Creating minimal product set as fallback...")
+            ProductTemplate = env['product.template']
+            Category = env['product.category']
+            
+            # Create a basic category if none exists
+            category = Category.search([], limit=1)
+            if not category:
+                category = Category.create({'name': 'All Products'})
+                env.cr.commit()
+            
+            # Create basic products
+            UOM = env['uom.uom']
+            uom_unit = env.ref('uom.product_uom_unit', raise_if_not_found=False)
+            if not uom_unit:
+                uom_unit = UOM.search([], limit=1)
+            
+            basic_products = [
+                {'name': 'Product A', 'list_price': 100},
+                {'name': 'Product B', 'list_price': 200},
+                {'name': 'Product C', 'list_price': 300},
+                {'name': 'Service A', 'list_price': 150, 'type': 'service'},
+                {'name': 'Service B', 'list_price': 250, 'type': 'service'},
+            ]
+            
+            for prod_data in basic_products:
+                ProductTemplate.create({
+                    'name': prod_data['name'],
+                    'type': prod_data.get('type', 'consu'),
+                    'list_price': prod_data['list_price'],
+                    'categ_id': category.id,
+                    'uom_id': uom_unit.id,
+                    'uom_po_id': uom_unit.id,
+                    'sale_ok': True,
+                    'purchase_ok': True,
+                })
             env.cr.commit()
-        
-        # Get or create UOMs
-        UOM = env['uom.uom']
-        uom_unit = env.ref('uom.product_uom_unit', raise_if_not_found=False)
-        uom_dozen = env.ref('uom.product_uom_dozen', raise_if_not_found=False)
-        uom_hour = env.ref('uom.product_uom_hour', raise_if_not_found=False)
-        uoms = [u for u in [uom_unit, uom_dozen, uom_hour] if u]
-        if not uoms:
-            uoms = [UOM.search([], limit=1)]
-        
-        # Get taxes
-        Tax = env['account.tax']
-        sale_taxes = Tax.search([('type_tax_use', '=', 'sale')], limit=3)
-        
-        product_types = ['consu', 'service', 'product']
-        product_names = [
-            'Laptop Computer', 'Office Chair', 'Standing Desk', 'Monitor 27"', 
-            'Wireless Mouse', 'Mechanical Keyboard', 'Desk Lamp', 'Filing Cabinet',
-            'Consulting Hours', 'Software License', 'Training Session', 'Support Package',
-            'Printer Paper', 'USB Cable', 'Network Switch', 'Conference Phone',
-            'Whiteboard', 'Projector', 'Meeting Table', 'Ergonomic Keyboard',
-            'Webcam HD', 'Headset', 'Docking Station', 'External Drive',
-            'Cloud Storage', 'Mobile Device', 'Tablet', 'Smart Display',
-            'Cable Management', 'Power Strip', 'Monitor Arm', 'Laptop Stand',
-            'Notebook Set', 'Pen Set', 'Calculator', 'Stapler',
-            'Paper Shredder', 'Label Maker', 'Laminator', 'Scanner',
-            'Coffee Maker', 'Water Cooler', 'Microwave', 'Mini Fridge',
-            'Air Purifier', 'Fan', 'Heater', 'Desk Organizer',
-            'Bookshelf', 'Storage Box', 'Plant Pot', 'Wall Clock'
-        ]
-        
-        products_data = []
-        for i, name in enumerate(product_names[:50]):  # Create 50 products
-            product_type = random.choice(product_types)
             
-            # Price ranges based on product type
-            if 'Hours' in name or 'License' in name or 'Training' in name:
-                price = random.uniform(50, 500)
-            elif 'Computer' in name or 'Desk' in name or 'Chair' in name:
-                price = random.uniform(200, 2000)
-            else:
-                price = random.uniform(10, 500)
-            
-            products_data.append({
-                'name': name,
-                'type': product_type,
-                'list_price': round(price, 2),
-                'standard_price': round(price * random.uniform(0.4, 0.7), 2),  # Cost price
-                'sale_ok': True,
-                'purchase_ok': True,
-                'categ_id': random.choice(categories).id,
-                'uom_id': random.choice(uoms).id,
-                'uom_po_id': random.choice(uoms).id,
-                'taxes_id': [(6, 0, [random.choice(sale_taxes).id])] if sale_taxes and random.random() < 0.8 else False,
-                'description_sale': f'High quality {name.lower()} for your business needs.',
-                'default_code': f'PROD-{i+1:04d}',  # Internal reference/SKU
-                'barcode': f'{random.randint(1000000000000, 9999999999999)}' if random.random() < 0.5 else False,
-                'weight': round(random.uniform(0.1, 50), 2) if product_type != 'service' else 0,
-                'volume': round(random.uniform(0.01, 2), 3) if product_type != 'service' else 0,
-            })
-        
-        products = Product.create(products_data)
-        env.cr.commit()
-        _logger.info(f"✓ Created {len(products)} products with comprehensive data")
+            # Fetch products again
+            products = Product.search([('sale_ok', '=', True)], limit=500)
+            _logger.info(f"✓ Created {len(products)} fallback products")
     
     return products
