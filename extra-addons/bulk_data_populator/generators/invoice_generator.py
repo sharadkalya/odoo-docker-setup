@@ -29,7 +29,10 @@ def generate_invoices(env, count=100):
     PurchaseOrder = env['purchase.order']
     
     # Get confirmed orders
-    sale_orders = SaleOrder.search([('state', '=', 'sale')], limit=500)
+    sale_orders = SaleOrder.search([
+        ('state', '=', 'sale'),
+        ('invoice_status', '=', 'to invoice'),
+    ], limit=500)
     purchase_orders = PurchaseOrder.search([('state', '=', 'purchase')], limit=500)
     
     if not sale_orders and not purchase_orders:

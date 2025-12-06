@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_datagen_company_creator,access_datagen_company_creator,model_datagen_company_creator,base.group_user,1,1,1,1
+access_data_generator_wizard,access_data_generator_wizard,model_data_generator_wizard,base.group_user,1,1,1,1

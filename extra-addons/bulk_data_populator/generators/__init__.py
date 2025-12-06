@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from . import utils
+from . import company_generator
 from . import partner_generator
 from . import product_category_generator
 from . import product_template_generator

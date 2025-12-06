@@ -11,15 +11,25 @@ from . import utils
 _logger = logging.getLogger(__name__)
 
 
-def generate_purchase_orders(env, count=100):
+def generate_purchase_orders(env, count=100, company_ids=None):
     """
     Generate purchase orders with realistic data
+    
+    Args:
+        company_ids: Optional list of company IDs to distribute orders across
     
     Returns: (list of order IDs, error message if any)
     """
     if count <= 0:
         _logger.info("Skipping purchase order generation (count=0)")
         return [], None
+    
+    # Get available companies for distribution
+    if company_ids:
+        _logger.info(f"Distributing purchase orders across {len(company_ids)} companies")
+    else:
+        # Fall back to default company if none provided
+        company_ids = [env.company.id]
     
     _logger.info(f"Starting generation of {count:,} purchase orders...")
     
@@ -50,7 +60,10 @@ def generate_purchase_orders(env, count=100):
         try:
             batch_orders = []
             for j in range(batch_count):
-                order_data = _generate_po_data(env, suppliers, products)
+                # Randomly assign company from available companies
+                company_id = random.choice(company_ids)
+                
+                order_data = _generate_po_data(env, suppliers, products, company_id)
                 batch_orders.append(order_data)
             
             # Create batch
@@ -99,7 +112,7 @@ def generate_purchase_orders(env, count=100):
     return all_order_ids, error_msg
 
 
-def _generate_po_data(env, suppliers, products):
+def _generate_po_data(env, suppliers, products, company_id=None):
     """Generate realistic purchase order data"""
     partner = random.choice(suppliers)
     
@@ -121,5 +134,9 @@ def _generate_po_data(env, suppliers, products):
         'user_id': env.ref('base.user_admin').id,
         'origin': f'REQ/{random.randint(1000, 9999)}',  # Add source document
     }
+    
+    # Add company_id if provided
+    if company_id:
+        data['company_id'] = company_id
     
     return data

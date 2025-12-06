@@ -17,15 +17,25 @@ LEAD_NAMES = [
 ]
 
 
-def generate_crm_leads(env, count=100):
+def generate_crm_leads(env, count=100, company_ids=None):
     """
     Generate CRM leads with realistic data
+    
+    Args:
+        company_ids: Optional list of company IDs to distribute leads across
     
     Returns: (list of lead IDs, error message if any)
     """
     if count <= 0:
         _logger.info("Skipping CRM lead generation (count=0)")
         return [], None
+    
+    # Get available companies for distribution
+    if company_ids:
+        _logger.info(f"Distributing CRM leads across {len(company_ids)} companies")
+    else:
+        # Fall back to default company if none provided
+        company_ids = [env.company.id]
     
     _logger.info(f"Starting generation of {count:,} CRM leads...")
     
@@ -53,7 +63,10 @@ def generate_crm_leads(env, count=100):
         try:
             batch_leads = []
             for j in range(batch_count):
-                lead_data = _generate_lead_data(env, customers, sales_teams)
+                # Randomly assign company from available companies
+                company_id = random.choice(company_ids)
+                
+                lead_data = _generate_lead_data(env, customers, sales_teams, company_id)
                 batch_leads.append(lead_data)
             
             # Create batch
@@ -81,7 +94,7 @@ def generate_crm_leads(env, count=100):
     return all_lead_ids, error_msg
 
 
-def _generate_lead_data(env, customers, sales_teams):
+def _generate_lead_data(env, customers, sales_teams, company_id=None):
     """Generate realistic lead data"""
     partner = random.choice(customers)
     
@@ -101,6 +114,10 @@ def _generate_lead_data(env, customers, sales_teams):
         'priority': random.choice(['0', '1', '2', '3']),
         'description': f'Generated lead for {partner.name}',
     }
+    
+    # Add company_id if provided
+    if company_id:
+        data['company_id'] = company_id
     
     return data
 

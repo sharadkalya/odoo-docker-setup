@@ -11,12 +11,21 @@ from . import utils
 _logger = logging.getLogger(__name__)
 
 
-def generate_product_templates(env, count=100):
+def generate_product_templates(env, count=100, company_ids=None):
     """
     Generate product templates with realistic data
     
+    Args:
+        env: Odoo environment
+        count: Number of products to generate
+        company_ids: List of company IDs - products will use taxes from these companies only
+    
     Returns: (list of product template IDs, error message if any)
     """
+    if count <= 0:
+        _logger.info("Skipping product template generation (count=0)")
+        return [], None
+    
     _logger.info(f"Starting generation of {count:,} product templates...")
     
     start_time = datetime.now()
@@ -44,6 +53,70 @@ def generate_product_templates(env, count=100):
     
     # Use the same UOM for both sale and purchase to avoid category mismatch
     default_uom = uom_unit
+    
+    # Get taxes ONLY from specified companies (not all companies)
+    # If companies don't have taxes, use shared taxes from base company
+    Tax = env['account.tax']
+    company_tax_map = {}
+    
+    # Try to get taxes from base company (usually ID 1) for shared use
+    base_company_id = 1  # "My Company" which has accounting setup
+    base_sale_taxes = Tax.search([
+        ('company_id', '=', base_company_id),
+        ('type_tax_use', '=', 'sale'),
+        ('active', '=', True)
+    ], limit=3)
+    
+    if base_sale_taxes:
+        _logger.info(f"Found {len(base_sale_taxes)} sales taxes from base company for shared use")
+        # Use these taxes for all products (shared taxes work across companies)
+        shared_tax_ids = base_sale_taxes.ids
+    else:
+        _logger.warning("No taxes found! Products will be created without taxes.")
+        _logger.warning("This will prevent sales orders from being generated properly.")
+        shared_tax_ids = []
+    
+    if company_ids:
+        # Map companies to shared taxes (fallback approach for bulk data)
+        for company_id in company_ids:
+            company_taxes = Tax.search([
+                ('company_id', '=', company_id),
+                ('type_tax_use', '=', 'sale'),
+                ('active', '=', True)
+            ], limit=5)
+            if company_taxes:
+                company_tax_map[company_id] = company_taxes.ids
+                Company = env['res.company']
+                company = Company.browse(company_id)
+                _logger.info(f"Company '{company.name}' (ID: {company_id}) has {len(company_taxes)} sales taxes")
+            elif shared_tax_ids:
+                # Use shared taxes from base company
+                company_tax_map[company_id] = shared_tax_ids
+                Company = env['res.company']
+                company = Company.browse(company_id)
+                _logger.info(f"Company '{company.name}' (ID: {company_id}) will use {len(shared_tax_ids)} shared taxes")
+    else:
+        # Fallback: use all company taxes if no specific companies provided
+        Company = env['res.company']
+        companies = Company.search([])
+        for company in companies:
+            company_taxes = Tax.search([
+                ('company_id', '=', company.id),
+                ('type_tax_use', '=', 'sale'),
+                ('active', '=', True)
+            ], limit=5)
+            if company_taxes:
+                company_tax_map[company.id] = company_taxes.ids
+                _logger.info(f"Company '{company.name}' (ID: {company.id}) has {len(company_taxes)} sales taxes")
+            elif shared_tax_ids:
+                company_tax_map[company.id] = shared_tax_ids
+                _logger.info(f"Company '{company.name}' (ID: {company.id}) will use {len(shared_tax_ids)} shared taxes")
+    
+    if not company_tax_map:
+        _logger.warning("No company-specific taxes found! Products will be created without taxes.")
+        _logger.warning("This will prevent sales orders from being generated properly.")
+    else:
+        _logger.info(f"Will distribute products across {len(company_tax_map)} companies with taxes")
     
     # Get taxes
     Tax = env['account.tax']
@@ -152,10 +225,24 @@ def generate_product_templates(env, count=100):
                     'description_purchase': f'Purchase {name.lower()} - Reliable supplier.',
                     'weight': round(random.uniform(0.1, 50), 2) if product_type != 'service' else 0,
                     'volume': round(random.uniform(0.01, 2), 3) if product_type != 'service' else 0,
-                    'taxes_id': [(6, 0, [random.choice(sale_taxes).id])] if sale_taxes and random.random() < 0.8 else False,
-                    'supplier_taxes_id': [(6, 0, [random.choice(purchase_taxes).id])] if purchase_taxes and random.random() < 0.7 else False,
-                    'invoice_policy': random.choice(['order', 'delivery']) if product_type != 'service' else 'order',
                 }
+                
+                # Assign taxes from a specific company to enable realistic multi-company testing
+                # Each product gets taxes from ONE company, so orders must use matching products
+                if company_tax_map:
+                    # Pick a random company and assign ALL its taxes to this product
+                    selected_company_id = random.choice(list(company_tax_map.keys()))
+                    company_tax_ids = company_tax_map[selected_company_id]
+                    # Assign all taxes from this company (typically 1-3 taxes per company)
+                    template_data['taxes_id'] = [(6, 0, company_tax_ids)]
+                else:
+                    # No taxes available - product will have no taxes
+                    template_data['taxes_id'] = False
+                
+                template_data['supplier_taxes_id'] = False  # Keep supplier taxes off for simplicity
+                # Force invoice_policy='order' so invoices can be created without deliveries
+                # (delivery-based invoicing requires processing stock moves which adds complexity)
+                template_data['invoice_policy'] = 'order'
                 
                 batch_templates.append(template_data)
             

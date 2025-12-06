@@ -1,0 +1,810 @@
+diff --git a/extra-addons/bulk_data_populator/generators/company_generator.py b/extra-addons/bulk_data_populator/generators/company_generator.py
+index 2091ea4..7610311 100644
+--- a/extra-addons/bulk_data_populator/generators/company_generator.py
++++ b/extra-addons/bulk_data_populator/generators/company_generator.py
+@@ -11,20 +11,98 @@ from . import utils
+ _logger = logging.getLogger(__name__)
+ 
+ 
+-def generate_companies(env, count=10):
++def _create_company_taxes(env, company):
++    """
++    Create tax infrastructure for a company
++    Required for multi-company: tax group + sales/purchase taxes
++    """
++    Tax = env['account.tax']
++    TaxGroup = env['account.tax.group']
++    Country = env['res.country']
++    
++    try:
++        # Get the company's country (default to US if not set)
++        country = company.country_id if company.country_id else Country.search([('code', '=', 'US')], limit=1)
++        if not country:
++            country = Country.search([], limit=1)
++        
++        # Create or get tax group for this company with matching country
++        tax_group = TaxGroup.search([
++            ('company_id', '=', company.id),
++            ('country_id', '=', country.id)
++        ], limit=1)
++        
++        if not tax_group:
++            tax_group = TaxGroup.create({
++                'name': 'Standard Taxes',
++                'company_id': company.id,
++                'country_id': country.id,
++            })
++            _logger.info(f"    Created tax group for {company.name}")
++        
++        # Create sales tax (10%)
++        sales_tax = Tax.create({
++            'name': 'Sales Tax 10%',
++            'company_id': company.id,
++            'type_tax_use': 'sale',
++            'amount_type': 'percent',
++            'amount': 10.0,
++            'description': '10%',
++            'tax_group_id': tax_group.id,
++            'active': True,
++        })
++        _logger.info(f"    Created sales tax (ID: {sales_tax.id}) for {company.name}")
++        
++        # Create purchase tax (10%)
++        purchase_tax = Tax.create({
++            'name': 'Purchase Tax 10%',
++            'company_id': company.id,
++            'type_tax_use': 'purchase',
++            'amount_type': 'percent',
++            'amount': 10.0,
++            'description': '10%',
++            'tax_group_id': tax_group.id,
++            'active': True,
++        })
++        _logger.info(f"    Created purchase tax (ID: {purchase_tax.id}) for {company.name}")
++        
++        return True
++        
++    except Exception as e:
++        _logger.error(f"    Failed to create taxes for {company.name}: {e}")
++        return False
++
++
++def generate_companies(env, count=3):
+     """
+     Generate realistic companies with proper data
+     
+     Returns: (list of company IDs, error message if any)
+     """
++    # Cap companies at 5 maximum (realistic for multi-company scenarios)
++    if count > 5:
++        _logger.info(f"Capping company count from {count} to 5 (realistic limit)")
++        count = 5
++    
+     if count <= 0:
+         _logger.info("Skipping company generation (count=0)")
+         return [], None
+     
+-    _logger.info(f"Starting generation of {count:,} companies...")
++    Company = env['res.company']
++    
++    # Check how many companies already exist (excluding the default "My Company")
++    existing_companies = Company.search([('id', '!=', 1)])  # Exclude default company
++    existing_count = len(existing_companies)
++    
++    if existing_count >= count:
++        _logger.info(f"Already have {existing_count} companies (target: {count}). Using existing companies.")
++        return existing_companies.ids[:count], None
++    
++    # Calculate how many more we need to create
++    needed = count - existing_count
++    _logger.info(f"Found {existing_count} existing companies, need to create {needed} more (target: {count})")
+     
+     start_time = datetime.now()
+-    Company = env['res.company']
+     Partner = env['res.partner']
+     Currency = env['res.currency']
+     Country = env['res.country']
+@@ -72,9 +150,9 @@ def generate_companies(env, count=10):
+         'Food & Beverage', 'Education', 'Entertainment', 'Energy', 'Telecommunications'
+     ]
+     
+-    for i in range(count):
+-        progress = utils.get_progress_string(i, count, start_time)
+-        _logger.info(f"{progress} Creating company...")
++    for i in range(needed):  # Only create the needed count
++        progress = utils.get_progress_string(i, needed, start_time)
++        _logger.info(f"{progress} Creating company {existing_count + i + 1}/{count}...")
+         
+         try:
+             # Generate company data
+@@ -119,21 +197,29 @@ def generate_companies(env, count=10):
+             company = Company.create(company_vals)
+             all_company_ids.append(company.id)
+             
++            # Create basic taxes for this company
++            _create_company_taxes(env, company)
++            
+             env.cr.commit()
+             _logger.info(f"✓ Created company: {company_name}")
+             
+         except Exception as e:
+-            _logger.error(f"Failed to create company {i+1}: {e}. Continuing...")
++            _logger.error(f"Failed to create company {existing_count + i + 1}: {e}. Continuing...")
+             failed_count += 1
+             try:
+                 env.cr.rollback()
+             except:
+                 pass
+     
+-    # Update timestamps for successfully created records
+-    if all_company_ids:
+-        utils.update_timestamps_sql(env, 'res.company', all_company_ids, days_back=730)  # 2 years back
++    # Combine existing and newly created companies
++    all_company_ids = existing_companies.ids + all_company_ids
++    
++    # Update timestamps only for newly created records
++    if len(all_company_ids) > existing_count:
++        new_company_ids = all_company_ids[existing_count:]
++        utils.update_timestamps_sql(env, 'res.company', new_company_ids, days_back=730)  # 2 years back
+     
+     error_msg = f"{failed_count} companies failed" if failed_count > 0 else None
+-    _logger.info(f"✓ Generated {len(all_company_ids):,} companies ({failed_count} failed)")
+-    return all_company_ids, error_msg
++    total_created = len(all_company_ids) - existing_count
++    _logger.info(f"✓ Total companies: {len(all_company_ids)} (created {total_created}, {failed_count} failed)")
++    return all_company_ids[:count], error_msg  # Return only the requested count
+diff --git a/extra-addons/bulk_data_populator/generators/crm_lead_generator.py b/extra-addons/bulk_data_populator/generators/crm_lead_generator.py
+index aeadb6c..1339de5 100644
+--- a/extra-addons/bulk_data_populator/generators/crm_lead_generator.py
++++ b/extra-addons/bulk_data_populator/generators/crm_lead_generator.py
+@@ -17,16 +17,26 @@ LEAD_NAMES = [
+ ]
+ 
+ 
+-def generate_crm_leads(env, count=100):
++def generate_crm_leads(env, count=100, company_ids=None):
+     """
+     Generate CRM leads with realistic data
+     
++    Args:
++        company_ids: Optional list of company IDs to distribute leads across
++    
+     Returns: (list of lead IDs, error message if any)
+     """
+     if count <= 0:
+         _logger.info("Skipping CRM lead generation (count=0)")
+         return [], None
+     
++    # Get available companies for distribution
++    if company_ids:
++        _logger.info(f"Distributing CRM leads across {len(company_ids)} companies")
++    else:
++        # Fall back to default company if none provided
++        company_ids = [env.company.id]
++    
+     _logger.info(f"Starting generation of {count:,} CRM leads...")
+     
+     start_time = datetime.now()
+@@ -53,7 +63,10 @@ def generate_crm_leads(env, count=100):
+         try:
+             batch_leads = []
+             for j in range(batch_count):
+-                lead_data = _generate_lead_data(env, customers, sales_teams)
++                # Randomly assign company from available companies
++                company_id = random.choice(company_ids)
++                
++                lead_data = _generate_lead_data(env, customers, sales_teams, company_id)
+                 batch_leads.append(lead_data)
+             
+             # Create batch
+@@ -81,7 +94,7 @@ def generate_crm_leads(env, count=100):
+     return all_lead_ids, error_msg
+ 
+ 
+-def _generate_lead_data(env, customers, sales_teams):
++def _generate_lead_data(env, customers, sales_teams, company_id=None):
+     """Generate realistic lead data"""
+     partner = random.choice(customers)
+     
+@@ -102,6 +115,10 @@ def _generate_lead_data(env, customers, sales_teams):
+         'description': f'Generated lead for {partner.name}',
+     }
+     
++    # Add company_id if provided
++    if company_id:
++        data['company_id'] = company_id
++    
+     return data
+ 
+ 
+diff --git a/extra-addons/bulk_data_populator/generators/partner_generator.py b/extra-addons/bulk_data_populator/generators/partner_generator.py
+index e9d65af..cc4c097 100644
+--- a/extra-addons/bulk_data_populator/generators/partner_generator.py
++++ b/extra-addons/bulk_data_populator/generators/partner_generator.py
+@@ -11,16 +11,26 @@ from . import utils
+ _logger = logging.getLogger(__name__)
+ 
+ 
+-def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
++def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3, company_ids=None):
+     """
+     Generate partners (customers and suppliers) with realistic data
+     
++    Args:
++        company_ids: Optional list of company IDs to distribute partners across
++    
+     Returns: (list of partner IDs, error message if any)
+     """
+     if count <= 0:
+         _logger.info("Skipping partner generation (count=0)")
+         return [], None
+     
++    # Get available companies for distribution
++    if company_ids:
++        _logger.info(f"Distributing partners across {len(company_ids)} companies")
++    else:
++        # Fall back to default company if none provided
++        company_ids = [env.company.id]
++    
+     _logger.info(f"Starting generation of {count:,} partners...")
+     _logger.info(f"Customer ratio: {customer_ratio:.0%}, Supplier ratio: {supplier_ratio:.0%}")
+     
+@@ -46,6 +56,7 @@ def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
+                 
+                 segment = _assign_segment() if is_customer else None
+                 
++                # Note: not passing company_id - partners are shared across all companies
+                 partner_data = _generate_partner_data(env, is_customer, is_supplier, segment)
+                 batch_partners.append(partner_data)
+             
+@@ -77,7 +88,7 @@ def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
+ 
+ 
+ def _generate_partner_data(env, is_customer=True, is_supplier=False, segment=None):
+-    """Generate realistic partner data"""
++    """Generate realistic partner data (shared across all companies)"""
+     is_company = random.choice([True, False])
+     first_name = random.choice(utils.FIRST_NAMES)
+     last_name = random.choice(utils.LAST_NAMES)
+@@ -103,6 +114,10 @@ def _generate_partner_data(env, is_customer=True, is_supplier=False, segment=Non
+         'comment': f'Customer segment: {segment}' if segment else '',
+     }
+     
++    # Don't set company_id on partners - keep them shared across all companies
++    # This allows any company to create leads/orders with these partners
++    # If company_id is set, Odoo enforces that leads/orders must be from same company
++    
+     if is_customer:
+         data['customer_rank'] = 1
+     if is_supplier:
+diff --git a/extra-addons/bulk_data_populator/generators/product_template_generator.py b/extra-addons/bulk_data_populator/generators/product_template_generator.py
+index d6600e2..afdfff9 100644
+--- a/extra-addons/bulk_data_populator/generators/product_template_generator.py
++++ b/extra-addons/bulk_data_populator/generators/product_template_generator.py
+@@ -11,10 +11,15 @@ from . import utils
+ _logger = logging.getLogger(__name__)
+ 
+ 
+-def generate_product_templates(env, count=100):
++def generate_product_templates(env, count=100, company_ids=None):
+     """
+     Generate product templates with realistic data
+     
++    Args:
++        env: Odoo environment
++        count: Number of products to generate
++        company_ids: List of company IDs - products will use taxes from these companies only
++    
+     Returns: (list of product template IDs, error message if any)
+     """
+     if count <= 0:
+@@ -49,6 +54,44 @@ def generate_product_templates(env, count=100):
+     # Use the same UOM for both sale and purchase to avoid category mismatch
+     default_uom = uom_unit
+     
++    # Get taxes ONLY from specified companies (not all companies)
++    # This ensures products only use taxes from newly created companies
++    Tax = env['account.tax']
++    company_tax_map = {}
++    
++    if company_ids:
++        # Use only taxes from provided companies
++        for company_id in company_ids:
++            company_taxes = Tax.search([
++                ('company_id', '=', company_id),
++                ('type_tax_use', '=', 'sale'),
++                ('active', '=', True)
++            ], limit=5)
++            if company_taxes:
++                company_tax_map[company_id] = company_taxes.ids
++                Company = env['res.company']
++                company = Company.browse(company_id)
++                _logger.info(f"Company '{company.name}' (ID: {company_id}) has {len(company_taxes)} sales taxes")
++    else:
++        # Fallback: use all company taxes if no specific companies provided
++        Company = env['res.company']
++        companies = Company.search([])
++        for company in companies:
++            company_taxes = Tax.search([
++                ('company_id', '=', company.id),
++                ('type_tax_use', '=', 'sale'),
++                ('active', '=', True)
++            ], limit=5)
++            if company_taxes:
++                company_tax_map[company.id] = company_taxes.ids
++                _logger.info(f"Company '{company.name}' (ID: {company.id}) has {len(company_taxes)} sales taxes")
++    
++    if not company_tax_map:
++        _logger.warning("No company-specific taxes found! Products will be created without taxes.")
++        _logger.warning("This will prevent sales orders from being generated properly.")
++    else:
++        _logger.info(f"Will distribute products across {len(company_tax_map)} companies with taxes")
++    
+     # Get taxes
+     Tax = env['account.tax']
+     sale_taxes = Tax.search([('type_tax_use', '=', 'sale')], limit=3)
+@@ -156,11 +199,23 @@ def generate_product_templates(env, count=100):
+                     'description_purchase': f'Purchase {name.lower()} - Reliable supplier.',
+                     'weight': round(random.uniform(0.1, 50), 2) if product_type != 'service' else 0,
+                     'volume': round(random.uniform(0.01, 2), 3) if product_type != 'service' else 0,
+-                    'taxes_id': [(6, 0, [random.choice(sale_taxes).id])] if sale_taxes and random.random() < 0.8 else False,
+-                    'supplier_taxes_id': [(6, 0, [random.choice(purchase_taxes).id])] if purchase_taxes and random.random() < 0.7 else False,
+-                    'invoice_policy': random.choice(['order', 'delivery']) if product_type != 'service' else 'order',
+                 }
+                 
++                # Assign taxes from a specific company to enable realistic multi-company testing
++                # Each product gets taxes from ONE company, so orders must use matching products
++                if company_tax_map:
++                    # Pick a random company and assign ALL its taxes to this product
++                    selected_company_id = random.choice(list(company_tax_map.keys()))
++                    company_tax_ids = company_tax_map[selected_company_id]
++                    # Assign all taxes from this company (typically 1-3 taxes per company)
++                    template_data['taxes_id'] = [(6, 0, company_tax_ids)]
++                else:
++                    # No taxes available - product will have no taxes
++                    template_data['taxes_id'] = False
++                
++                template_data['supplier_taxes_id'] = False  # Keep supplier taxes off for simplicity
++                template_data['invoice_policy'] = random.choice(['order', 'delivery']) if product_type != 'service' else 'order'
++                
+                 batch_templates.append(template_data)
+             
+             # Create batch
+diff --git a/extra-addons/bulk_data_populator/generators/purchase_order_generator.py b/extra-addons/bulk_data_populator/generators/purchase_order_generator.py
+index f773d6f..72359db 100644
+--- a/extra-addons/bulk_data_populator/generators/purchase_order_generator.py
++++ b/extra-addons/bulk_data_populator/generators/purchase_order_generator.py
+@@ -11,16 +11,26 @@ from . import utils
+ _logger = logging.getLogger(__name__)
+ 
+ 
+-def generate_purchase_orders(env, count=100):
++def generate_purchase_orders(env, count=100, company_ids=None):
+     """
+     Generate purchase orders with realistic data
+     
++    Args:
++        company_ids: Optional list of company IDs to distribute orders across
++    
+     Returns: (list of order IDs, error message if any)
+     """
+     if count <= 0:
+         _logger.info("Skipping purchase order generation (count=0)")
+         return [], None
+     
++    # Get available companies for distribution
++    if company_ids:
++        _logger.info(f"Distributing purchase orders across {len(company_ids)} companies")
++    else:
++        # Fall back to default company if none provided
++        company_ids = [env.company.id]
++    
+     _logger.info(f"Starting generation of {count:,} purchase orders...")
+     
+     start_time = datetime.now()
+@@ -50,7 +60,10 @@ def generate_purchase_orders(env, count=100):
+         try:
+             batch_orders = []
+             for j in range(batch_count):
+-                order_data = _generate_po_data(env, suppliers, products)
++                # Randomly assign company from available companies
++                company_id = random.choice(company_ids)
++                
++                order_data = _generate_po_data(env, suppliers, products, company_id)
+                 batch_orders.append(order_data)
+             
+             # Create batch
+@@ -99,7 +112,7 @@ def generate_purchase_orders(env, count=100):
+     return all_order_ids, error_msg
+ 
+ 
+-def _generate_po_data(env, suppliers, products):
++def _generate_po_data(env, suppliers, products, company_id=None):
+     """Generate realistic purchase order data"""
+     partner = random.choice(suppliers)
+     
+@@ -122,4 +135,8 @@ def _generate_po_data(env, suppliers, products):
+         'origin': f'REQ/{random.randint(1000, 9999)}',  # Add source document
+     }
+     
++    # Add company_id if provided
++    if company_id:
++        data['company_id'] = company_id
++    
+     return data
+diff --git a/extra-addons/bulk_data_populator/generators/sales_order_generator.py b/extra-addons/bulk_data_populator/generators/sales_order_generator.py
+index 53df78c..e551829 100644
+--- a/extra-addons/bulk_data_populator/generators/sales_order_generator.py
++++ b/extra-addons/bulk_data_populator/generators/sales_order_generator.py
+@@ -11,16 +11,26 @@ from . import utils
+ _logger = logging.getLogger(__name__)
+ 
+ 
+-def generate_sales_orders(env, count=100):
++def generate_sales_orders(env, count=100, company_ids=None):
+     """
+     Generate sales orders with realistic data
+     
++    Args:
++        company_ids: Optional list of company IDs to distribute orders across
++    
+     Returns: (list of order IDs, error message if any)
+     """
+     if count <= 0:
+         _logger.info("Skipping sales order generation (count=0)")
+         return [], None
+     
++    # Get available companies for distribution
++    if company_ids:
++        _logger.info(f"Distributing sales orders across {len(company_ids)} companies")
++    else:
++        # Fall back to default company if none provided
++        company_ids = [env.company.id]
++    
+     _logger.info(f"Starting generation of {count:,} sales orders...")
+     
+     start_time = datetime.now()
+@@ -32,11 +42,19 @@ def generate_sales_orders(env, count=100):
+     if not customers:
+         return [], "No customers found - generate partners first"
+     
+-    # Get existing products (prefer generated ones)
++    # Get existing products (prefer generated ones with taxes)
+     products = _get_products(env)
+     if not products:
+         return [], "No products found - generate product templates first"
+     
++    # Filter to ONLY products that have taxes (to avoid multi-company conflicts)
++    products_with_taxes = [p for p in products if p.taxes_id]
++    if not products_with_taxes:
++        _logger.error("No products with taxes found! Cannot create sales orders without taxes.")
++        return [], "No products with company-specific taxes - generate products first"
++    
++    _logger.info(f"Using {len(products_with_taxes)} products with taxes (out of {len(products)} total products)")
++    
+     all_order_ids = []
+     failed_batches = 0
+     batch_size = min(utils.SALE_ORDER_BATCH_SIZE, count)
+@@ -49,13 +67,25 @@ def generate_sales_orders(env, count=100):
+         try:
+             batch_orders = []
+             for j in range(batch_count):
+-                order_data = _generate_order_data(env, customers, products)
++                # Randomly assign company from available companies
++                order_company_id = random.choice(company_ids)
++                
++                order_data = _generate_order_data(env, customers, products_with_taxes, order_company_id)
+                 batch_orders.append(order_data)
++                
++                # Log first order's company for debugging
++                if i == 0 and j == 0:
++                    _logger.info(f"DEBUG: First order company_id = {order_data.get('company_id', 'NOT SET')}")
+             
+             # Create batch
+             orders = SaleOrder.create(batch_orders)
+             all_order_ids.extend(orders.ids)
+             
++            # Log actual company after creation
++            if i == 0 and orders:
++                first_order = orders[0]
++                _logger.info(f"DEBUG: After creation, order {first_order.name} has company_id = {first_order.company_id.id} ({first_order.company_id.name})")
++            
+             # Confirm some orders
+             for order in orders:
+                 if random.random() < 0.7:  # 70% confirmed
+@@ -105,30 +135,61 @@ def generate_sales_orders(env, count=100):
+     return all_order_ids, error_msg
+ 
+ 
+-def _generate_order_data(env, customers, products):
+-    """Generate realistic sales order data"""
++def _generate_order_data(env, customers, products, company_id=None):
++    """
++    Generate realistic sales order data.
++    
++    Strategy: Filter products to only use those with taxes matching the target company.
++    This ensures proper multi-company testing with realistic tax scenarios.
++    """
+     partner = random.choice(customers)
+     
+-    # Get available users for sales assignment
++    # Filter products to only those with taxes from the target company
++    if company_id:
++        compatible_products = []
++        for product in products:
++            if product.taxes_id:
++                # Check if product has taxes from this company
++                product_tax_companies = product.taxes_id.mapped('company_id.id')
++                if company_id in product_tax_companies:
++                    compatible_products.append(product)
++            else:
++                # Products without taxes can be used (will use default taxes from order's company)
++                compatible_products.append(product)
++        
++        if compatible_products:
++            products = compatible_products
++            if len(compatible_products) < 10:
++                _logger.warning(f"Only {len(compatible_products)} products match company {company_id}, may cause limited product variety")
++        else:
++            _logger.error(f"NO products found with taxes for company {company_id}! Cannot create sales order.")
++            raise ValueError(f"No compatible products for company {company_id}")
++    
++    # Get available users for sales assignment (prefer users in the target company)
+     User = env['res.users']
+     users = User.search([('share', '=', False), ('active', '=', True)])
++    if company_id:
++        users = users.filtered(lambda u: (u.company_id and u.company_id.id == company_id) or company_id in u.company_ids.ids)
+     if not users:
+         users = env.ref('base.user_admin')
+     
+     # Get or create sales teams for team_id
+     Team = env['crm.team']
+-    teams = Team.search([])
++    team_domain = ['|', ('company_id', '=', False), ('company_id', '=', company_id)] if company_id else []
++    teams = Team.search(team_domain) if team_domain else Team.search([])
+     if not teams:
+         teams = Team.create([
+-            {'name': 'Direct Sales'},
+-            {'name': 'Online Sales'},
+-            {'name': 'Wholesale'}
++            {'name': 'Direct Sales', 'company_id': company_id} if company_id else {'name': 'Direct Sales'},
++            {'name': 'Online Sales', 'company_id': company_id} if company_id else {'name': 'Online Sales'},
++            {'name': 'Wholesale', 'company_id': company_id} if company_id else {'name': 'Wholesale'}
+         ])
+         env.cr.commit()
+     
+-    # Create order lines with comprehensive fields
++    # Create order lines aligned with the chosen company
+     line_count = random.randint(1, 5)
+     order_lines = []
++    order_company_id = company_id
++    
+     for _ in range(line_count):
+         product = random.choice(products)
+         qty = random.uniform(1, 20)  # Can be decimal for some products
+@@ -141,6 +202,9 @@ def _generate_order_data(env, customers, products):
+         price_variation = random.uniform(0.95, 1.05)  # ±5% price variation
+         price_unit = base_price * price_variation
+         
++        # Use product's taxes (already filtered to match company above)
++        tax_ids = product.taxes_id.ids if product.taxes_id else []
++        
+         order_lines.append((0, 0, {
+             'product_id': product.id,
+             'name': product.name or f'Product {product.id}',  # Product description
+@@ -148,7 +212,7 @@ def _generate_order_data(env, customers, products):
+             'product_uom': product.uom_id.id,
+             'price_unit': round(price_unit, 2),
+             'discount': discount,
+-            'tax_id': [(6, 0, product.taxes_id.ids)] if product.taxes_id else False,
++            'tax_id': [(6, 0, tax_ids)] if tax_ids else False,
+             'customer_lead': random.choice([0, 1, 3, 7, 14]),  # Delivery lead time in days
+             'sequence': _ + 1,  # Line sequence
+         }))
+@@ -158,19 +222,24 @@ def _generate_order_data(env, customers, products):
+     
+     # Random payment term
+     PaymentTerm = env['account.payment.term']
+-    payment_terms = PaymentTerm.search([], limit=5)
++    payment_term_domain = ['|', ('company_id', '=', False), ('company_id', '=', order_company_id)] if order_company_id else []
++    payment_terms = PaymentTerm.search(payment_term_domain, limit=5) if payment_term_domain else PaymentTerm.search([], limit=5)
+     
+-    # Random warehouse/location
++    # Random warehouse/location filtered by company
+     Warehouse = env['stock.warehouse']
+-    warehouses = Warehouse.search([])
++    warehouses = Warehouse.search([('company_id', '=', order_company_id)]) if order_company_id else Warehouse.search([])
++    # If no warehouse for this company, don't set warehouse (Odoo will use default)
++    selected_warehouse = random.choice(warehouses).id if warehouses else False
+     
+     # Random fiscal position for tax mapping
+     FiscalPosition = env['account.fiscal.position']
+-    fiscal_positions = FiscalPosition.search([])
++    fiscal_position_domain = ['|', ('company_id', '=', False), ('company_id', '=', order_company_id)] if order_company_id else []
++    fiscal_positions = FiscalPosition.search(fiscal_position_domain) if fiscal_position_domain else FiscalPosition.search([])
+     
+     # Random pricelist
+     Pricelist = env['product.pricelist']
+-    pricelists = Pricelist.search([])
++    pricelist_domain = ['|', ('company_id', '=', False), ('company_id', '=', order_company_id)] if order_company_id else []
++    pricelists = Pricelist.search(pricelist_domain) if pricelist_domain else Pricelist.search([])
+     
+     data = {
+         'partner_id': partner.id,
+@@ -184,10 +253,14 @@ def _generate_order_data(env, customers, products):
+         'payment_term_id': random.choice(payment_terms).id if payment_terms and random.random() < 0.6 else False,
+         'fiscal_position_id': random.choice(fiscal_positions).id if fiscal_positions and random.random() < 0.2 else False,
+         'pricelist_id': random.choice(pricelists).id if pricelists else False,
+-        'warehouse_id': random.choice(warehouses).id if warehouses else False,
++        'warehouse_id': selected_warehouse,  # Use pre-selected warehouse or False
+         'note': f'Generated order for testing - Priority: {random.choice(["Normal", "High", "Urgent"])}' if random.random() < 0.3 else False,
+     }
+     
++    # Ensure company alignment for the order
++    if order_company_id:
++        data['company_id'] = order_company_id
++    
+     return data
+ 
+ 
+diff --git a/extra-addons/bulk_data_populator/models/bulk_populator_controller.py b/extra-addons/bulk_data_populator/models/bulk_populator_controller.py
+index afff90d..40378db 100644
+--- a/extra-addons/bulk_data_populator/models/bulk_populator_controller.py
++++ b/extra-addons/bulk_data_populator/models/bulk_populator_controller.py
+@@ -47,7 +47,7 @@ class BulkDataPopulatorController(models.TransientModel):
+         ('custom', 'Custom'),
+     ], string='Profile', default='small', required=True)
+ 
+-    company_count = fields.Integer('Companies', default=10)
++    company_count = fields.Integer('Companies', default=3)
+     partner_count = fields.Integer('Partners', default=100)
+     product_category_count = fields.Integer('Product Categories', default=50)
+     product_template_count = fields.Integer('Product Templates', default=100)
+@@ -62,7 +62,7 @@ class BulkDataPopulatorController(models.TransientModel):
+     def _onchange_profile(self):
+         """Update counts based on profile selection"""
+         if self.profile == 'small':
+-            self.company_count = 10
++            self.company_count = 2  # Create 2 companies for multi-company testing
+             self.partner_count = 100
+             self.product_category_count = 50
+             self.product_template_count = 100
+@@ -73,7 +73,7 @@ class BulkDataPopulatorController(models.TransientModel):
+             self.user_count = 10
+             self.payment_ratio = 0.6
+         elif self.profile == 'medium':
+-            self.company_count = 25
++            self.company_count = 3
+             self.partner_count = 5000
+             self.product_category_count = 100
+             self.product_template_count = 500
+@@ -84,7 +84,7 @@ class BulkDataPopulatorController(models.TransientModel):
+             self.user_count = 20
+             self.payment_ratio = 0.6
+         elif self.profile == 'large':
+-            self.company_count = 50
++            self.company_count = 5
+             self.partner_count = 20000
+             self.product_category_count = 200
+             self.product_template_count = 1000
+@@ -123,6 +123,11 @@ class BulkDataPopulatorController(models.TransientModel):
+             if error:
+                 errors.append(f"Companies: {error}")
+                 _logger.error(f"Company generation error (continuing): {error}")
++            
++            # If no companies were generated, fall back to default company
++            if not company_ids:
++                company_ids = [self.env.company.id]
++                _logger.info(f"No companies generated, using default company {self.env.company.name}")
+ 
+             # Step 1: Generate Sales Users
+             _logger.info("\n" + "=" * 70)
+@@ -143,7 +148,8 @@ class BulkDataPopulatorController(models.TransientModel):
+             _logger.info("=" * 70)
+             partner_ids, error = partner_generator.generate_partners(
+                 self.env, 
+-                count=self.partner_count
++                count=self.partner_count,
++                company_ids=company_ids
+             )
+             results['partners'] = len(partner_ids)
+             if error:
+@@ -169,7 +175,8 @@ class BulkDataPopulatorController(models.TransientModel):
+             _logger.info("=" * 70)
+             template_ids, error = product_template_generator.generate_product_templates(
+                 self.env,
+-                count=self.product_template_count
++                count=self.product_template_count,
++                company_ids=company_ids  # Pass company_ids so products use only these companies' taxes
+             )
+             results['product_templates'] = len(template_ids)
+             if error:
+@@ -182,7 +189,8 @@ class BulkDataPopulatorController(models.TransientModel):
+             _logger.info("=" * 70)
+             lead_ids, error = crm_lead_generator.generate_crm_leads(
+                 self.env,
+-                count=self.lead_count
++                count=self.lead_count,
++                company_ids=company_ids
+             )
+             results['leads'] = len(lead_ids)
+             if error:
+@@ -195,7 +203,8 @@ class BulkDataPopulatorController(models.TransientModel):
+             _logger.info("=" * 70)
+             order_ids, error = sales_order_generator.generate_sales_orders(
+                 self.env,
+-                count=self.sale_order_count
++                count=self.sale_order_count,
++                company_ids=company_ids
+             )
+             results['sales_orders'] = len(order_ids)
+             if error:
+@@ -208,7 +217,8 @@ class BulkDataPopulatorController(models.TransientModel):
+             _logger.info("=" * 70)
+             po_ids, error = purchase_order_generator.generate_purchase_orders(
+                 self.env,
+-                count=self.purchase_order_count
++                count=self.purchase_order_count,
++                company_ids=company_ids
+             )
+             results['purchase_orders'] = len(po_ids)
+             if error:
+diff --git a/test-scripts/run_populator.py b/test-scripts/run_populator.py
+index 41fc557..d09856c 100644
+--- a/test-scripts/run_populator.py
++++ b/test-scripts/run_populator.py
+@@ -34,7 +34,7 @@ PORT = sys.argv[1] if len(sys.argv) > 1 else '8069'
+ DATABASE = sys.argv[2] if len(sys.argv) > 2 else 'odoo_db'
+ 
+ ODOO_URL = f'http://localhost:{PORT}'
+-USERNAME = 'admin'
++USERNAME = 'admin@test.com'
+ PASSWORD = 'password'
+ 
+ # Profile: 'small', 'medium', 'large', or 'custom'
+@@ -82,31 +82,28 @@ def main():
+         
+         print("✓ Module is installed")
+         
+-        # Create wizard record
+-        print(f"\nCreating wizard with {PROFILE} profile...")
+-        wizard_id = models.execute_kw(
+-            DATABASE, uid, PASSWORD,
+-            'bulk.data.populator.wizard', 'create',
+-            [{
+-                'profile': PROFILE,
+-            }]
+-        )
+-        
+-        print(f"✓ Wizard created with ID: {wizard_id}")
+-        
+-        # Execute the population
+-        print("\nStarting bulk data generation...")
++        # Create a transient record and run population
++        print(f"\nStarting bulk data generation with {PROFILE} profile...")
+         print("This may take several minutes depending on the profile size...")
+         print("-" * 70)
+         
+-        models.execute_kw(
++        # Create the transient record
++        populator_id = models.execute_kw(
++            DATABASE, uid, PASSWORD,
++            'bulk.data.populator', 'create',
++            [{'profile': PROFILE}]
++        )
++        
++        # Run the population
++        result = models.execute_kw(
+             DATABASE, uid, PASSWORD,
+-            'bulk.data.populator.wizard', 'action_run_population',
+-            [[wizard_id]]
++            'bulk.data.populator', 'action_run_population',
++            [[populator_id]]
+         )
+         
+         print("-" * 70)
+         print("\n✓ Data generation completed successfully!")
++        print(f"\nResults: {result}")
+         print("\nYou can now:")
+         print(f"  - Check the generated data in Odoo at {ODOO_URL}")
+         print("  - View partners in Contacts")

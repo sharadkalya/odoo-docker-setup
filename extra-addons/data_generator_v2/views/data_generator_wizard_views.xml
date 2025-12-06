@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    
+    <!-- Data Generator Wizard Form View -->
+    <record id="view_data_generator_wizard_form" model="ir.ui.view">
+        <field name="name">data.generator.wizard.form</field>
+        <field name="model">data.generator.wizard</field>
+        <field name="arch" type="xml">
+            <form string="Data Generator v2">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Data Generator v2</h1>
+                        <p>Create test companies and generate bulk test data</p>
+                    </div>
+                    
+                    <!-- SECTION 1: Company Creation -->
+                    <group string="Company Creation">
+                        <group>
+                            <field name="company_name" placeholder="e.g., Test Company 1"/>
+                            <field name="currency_id"/>
+                            <field name="country_id"/>
+                        </group>
+                        <group>
+                            <button name="action_create_company" 
+                                    string="Create Company" 
+                                    type="object" 
+                                    class="btn-primary"/>
+                        </group>
+                    </group>
+                    
+                    <separator/>
+                    
+                    <!-- SECTION 2: Data Generation -->
+                    <group string="Data Generation">
+                        <group>
+                            <field name="company_id" 
+                                   placeholder="Select a company first..."
+                                   options="{'no_create': True}"/>
+                        </group>
+                    </group>
+                    
+                    <group string="Partners (Customers &amp; Suppliers)">
+                        <group>
+                            <field name="partner_count"/>
+                        </group>
+                        <group>
+                            <button name="action_generate_partners" 
+                                    string="Generate Partners" 
+                                    type="object" 
+                                    class="btn-success"
+                                    invisible="company_id == False"/>
+                        </group>
+                    </group>
+                    
+                    <group string="Products">
+                        <group>
+                            <field name="product_count"/>
+                        </group>
+                        <group>
+                            <button name="action_generate_products" 
+                                    string="Generate Products" 
+                                    type="object" 
+                                    class="btn-success"
+                                    invisible="company_id == False"/>
+                        </group>
+                    </group>
+                    
+                    <group string="Employees (Salespeople)">
+                        <group>
+                            <field name="employee_count"/>
+                        </group>
+                        <group>
+                            <button name="action_generate_employees" 
+                                    string="Generate Employees" 
+                                    type="object" 
+                                    class="btn-success"
+                                    invisible="company_id == False"/>
+                        </group>
+                    </group>
+                    
+                    <group string="Sales Orders &amp; Invoices">
+                        <group>
+                            <field name="order_count"/>
+                            <field name="confirm_orders"/>
+                            <field name="create_invoices"/>
+                        </group>
+                        <group>
+                            <button name="action_generate_orders" 
+                                    string="Generate Orders" 
+                                    type="object" 
+                                    class="btn-success"
+                                    invisible="company_id == False"/>
+                        </group>
+                    </group>
+                </sheet>
+                
+                <footer>
+                    <button string="Close" class="btn-secondary" special="cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    
+    <!-- Action for Data Generator Wizard -->
+    <record id="action_data_generator_wizard" model="ir.actions.act_window">
+        <field name="name">Data Generator</field>
+        <field name="res_model">data.generator.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+        <field name="binding_model_id" ref="base.model_res_company"/>
+    </record>
+
+</odoo>

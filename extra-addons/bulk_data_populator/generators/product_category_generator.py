@@ -17,6 +17,10 @@ def generate_product_categories(env, count=50):
     
     Returns: (list of category IDs, error message if any)
     """
+    if count <= 0:
+        _logger.info("Skipping product category generation (count=0)")
+        return [], None
+    
     _logger.info(f"Starting generation of {count:,} product categories...")
     
     start_time = datetime.now()

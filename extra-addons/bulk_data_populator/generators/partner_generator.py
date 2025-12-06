@@ -11,12 +11,26 @@ from . import utils
 _logger = logging.getLogger(__name__)
 
 
-def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
+def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3, company_ids=None):
     """
     Generate partners (customers and suppliers) with realistic data
     
+    Args:
+        company_ids: Optional list of company IDs to distribute partners across
+    
     Returns: (list of partner IDs, error message if any)
     """
+    if count <= 0:
+        _logger.info("Skipping partner generation (count=0)")
+        return [], None
+    
+    # Get available companies for distribution
+    if company_ids:
+        _logger.info(f"Distributing partners across {len(company_ids)} companies")
+    else:
+        # Fall back to default company if none provided
+        company_ids = [env.company.id]
+    
     _logger.info(f"Starting generation of {count:,} partners...")
     _logger.info(f"Customer ratio: {customer_ratio:.0%}, Supplier ratio: {supplier_ratio:.0%}")
     
@@ -42,6 +56,7 @@ def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
                 
                 segment = _assign_segment() if is_customer else None
                 
+                # Note: not passing company_id - partners are shared across all companies
                 partner_data = _generate_partner_data(env, is_customer, is_supplier, segment)
                 batch_partners.append(partner_data)
             
@@ -73,7 +88,7 @@ def generate_partners(env, count=100, customer_ratio=0.7, supplier_ratio=0.3):
 
 
 def _generate_partner_data(env, is_customer=True, is_supplier=False, segment=None):
-    """Generate realistic partner data"""
+    """Generate realistic partner data (shared across all companies)"""
     is_company = random.choice([True, False])
     first_name = random.choice(utils.FIRST_NAMES)
     last_name = random.choice(utils.LAST_NAMES)
@@ -98,6 +113,10 @@ def _generate_partner_data(env, is_customer=True, is_supplier=False, segment=Non
         'tz': 'UTC',  # Use UTC to avoid timezone issues
         'comment': f'Customer segment: {segment}' if segment else '',
     }
+    
+    # Don't set company_id on partners - keep them shared across all companies
+    # This allows any company to create leads/orders with these partners
+    # If company_id is set, Odoo enforces that leads/orders must be from same company
     
     if is_customer:
         data['customer_rank'] = 1

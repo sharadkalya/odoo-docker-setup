@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Main Menu - Single Entry Point -->
+    <menuitem id="menu_data_generator_v2"
+              name="Data Generator v2"
+              web_icon="data_generator_v2,static/description/icon.png"
+              action="action_data_generator_wizard"
+              sequence="100"/>
+</odoo>
