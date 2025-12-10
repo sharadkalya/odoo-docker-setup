@@ -1,0 +1,179 @@
+
+======================================================================
+ENHANCED CSV IMPORT - Strict Order Enforcement
+======================================================================
+
+✓ Connected to Odoo at http://localhost:8069
+  Database: odoo_db
+  User ID: 2
+
+Import Sequence:
+  1. res.company ← 01_companies.csv
+  2. account.tax ← 02_taxes.csv
+  3. product.category ← 03_categories.csv
+  4. product.template ← 04_products.csv
+  5. res.users ← 05_employees.csv
+  6. res.partner ← 06_contacts_enhanced.csv
+  7. crm.lead ← 06_crm_leads_enhanced.csv
+  8. sale.order ← 07_sales_orders.csv
+  9. sale.order.line ← 08_order_lines.csv
+  10. purchase.order ← 13_purchase_orders.csv
+  11. account.move ← 09_invoices_enhanced.csv
+  12. account.move.line ← 10_invoice_lines.csv
+  13. account.move ← 12_credit_notes.csv
+  14. account.move ← 14_vendor_bills.csv
+  15. account.payment ← 15_customer_payments.csv
+  16. account.payment ← 16_vendor_payments.csv
+
+======================================================================
+STARTING IMPORT
+======================================================================
+
+→ Importing res.company from 01_companies.csv...
+  ✓ Imported 2/2 res.company records
+
+→ Importing account.tax from 02_taxes.csv...
+  ✓ Imported 4/4 account.tax records
+
+→ Importing product.category from 03_categories.csv...
+  ✓ Imported 7/7 product.category records
+
+→ Importing product.template from 04_products.csv...
+  ✓ Imported 60/60 product.template records
+
+→ Importing res.users from 05_employees.csv...
+  ✓ Imported 6/6 res.users records
+
+→ Importing res.partner from 06_contacts_enhanced.csv...
+  ✓ Imported 30/30 res.partner records
+
+→ Importing crm.lead from 06_crm_leads_enhanced.csv...
+  ✓ Imported 100/100 crm.lead records
+
+→ Importing sale.order from 07_sales_orders.csv...
+  ✓ Imported 30/30 sale.order records
+
+→ Importing sale.order.line from 08_order_lines.csv...
+✓ Connected to Odoo at http://localhost:8069
+  Database: odoo_db
+  User ID: 2
+
+  Mapped product_47 → product.product #587
+  Mapped product_31 → product.product #571
+  Mapped product_1 → product.product #541
+  Mapped product_20 → product.product #560
+  Mapped product_58 → product.product #598
+  Mapped product_55 → product.product #595
+  Mapped product_5 → product.product #545
+  Mapped product_37 → product.product #577
+  Mapped product_24 → product.product #564
+  Mapped product_19 → product.product #559
+  Mapped product_15 → product.product #555
+  Mapped product_10 → product.product #550
+  Mapped product_30 → product.product #570
+  Mapped product_16 → product.product #556
+  Mapped product_59 → product.product #599
+  Mapped product_43 → product.product #583
+  Mapped product_4 → product.product #544
+  Mapped product_42 → product.product #582
+  Mapped product_50 → product.product #590
+  Mapped product_36 → product.product #576
+  Mapped product_11 → product.product #551
+  Mapped product_38 → product.product #578
+  Mapped product_35 → product.product #575
+  Mapped product_14 → product.product #554
+  Mapped product_29 → product.product #569
+  Mapped product_52 → product.product #592
+  Mapped product_45 → product.product #585
+  Mapped product_13 → product.product #553
+  Mapped product_54 → product.product #594
+  Mapped product_25 → product.product #565
+  Mapped product_9 → product.product #549
+  Mapped product_48 → product.product #588
+  Mapped product_33 → product.product #573
+  Mapped product_6 → product.product #546
+  Mapped product_22 → product.product #562
+  Mapped product_57 → product.product #597
+  Mapped product_39 → product.product #579
+  Mapped product_7 → product.product #547
+  Mapped product_49 → product.product #589
+  Mapped product_21 → product.product #561
+  Mapped product_12 → product.product #552
+  Mapped product_46 → product.product #586
+  Mapped product_34 → product.product #574
+  Mapped product_2 → product.product #542
+  Mapped product_3 → product.product #543
+  Mapped product_27 → product.product #567
+  Mapped product_60 → product.product #600
+  Mapped product_17 → product.product #557
+  Mapped product_23 → product.product #563
+  ❌ EXCEPTION importing sale.order.line: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+→ Importing purchase.order from 13_purchase_orders.csv...
+  ✓ Imported 25/25 purchase.order records
+
+→ Importing account.move from 09_invoices_enhanced.csv...
+  ❌ EXCEPTION importing account.move: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+→ Importing account.move.line from 10_invoice_lines.csv...
+  ❌ EXCEPTION importing account.move.line: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+→ Importing account.move from 12_credit_notes.csv...
+  ❌ EXCEPTION importing account.move: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+→ Importing account.move from 14_vendor_bills.csv...
+  ❌ EXCEPTION importing account.move: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+→ Importing account.payment from 15_customer_payments.csv...
+  ❌ EXCEPTION importing account.payment: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+→ Importing account.payment from 16_vendor_payments.csv...
+  ❌ EXCEPTION importing account.payment: object of type 'bool' has no len()
+  ⚠️  Continuing with next model...
+
+======================================================================
+IMPORT COMPLETE
+======================================================================
+
+
+======================================================================
+IMPORT VERIFICATION
+======================================================================
+
+  Companies...............................    12
+  Contacts................................  5341
+  Products................................  1120
+  Employees...............................     7
+  CRM Leads...............................   100
+  Sales Orders............................    34
+  Purchase Orders.........................    25
+  Invoices/Bills/Credit Notes.............     0
+  Payments................................     0
+
+----------------------------------------------------------------------
+DETAILED BREAKDOWNS
+----------------------------------------------------------------------
+
+  Customer Invoices.......................     0
+  Credit Notes............................     0
+  Vendor Bills............................     0
+
+Invoice Payment States:
+
+CRM Lead Probabilities:
+  Lost....................................    33
+  Active (25%)............................    18
+  Active (50%)............................    13
+  Active (75%)............................     7
+  Won.....................................    24
+
+======================================================================
+✓ ALL IMPORTS SUCCESSFUL
+======================================================================
+

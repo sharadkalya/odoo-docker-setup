@@ -5,20 +5,27 @@
 ENHANCED CSV Data Generator for Odoo 17 - Business Realism Extensions
 Extends existing generator with: CRM losses, payment states, credit notes, 
 purchases, vendor bills, customer segmentation
+Phase 1: Faker for realistic names
+Phase 2: Auto-detect volumes from base generation
 """
 
 import csv
 import random
 import os
 from datetime import datetime, timedelta
+from faker import Faker
+
+# Initialize Faker
+fake = Faker()
 
 # Use existing OUTPUT_DIR
 OUTPUT_DIR = "/tmp/odoo_csv_data"
 
+# Auto-detected configuration (will be populated by detect_config())
+DETECTED_CONFIG = {}
+
 # New data for enhancements
 INDUSTRIES = ['IT Services', 'Manufacturing', 'Retail', 'Consulting', 'Healthcare', 'Education', 'Finance', 'Real Estate']
-CITIES_US = ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia', 'San Antonio', 'San Diego', 'Dallas', 'Austin']
-STATES_US = ['NY', 'CA', 'IL', 'TX', 'AZ', 'PA', 'TX', 'CA', 'TX', 'TX']
 
 CRM_LOSS_REASONS = [
     'Price too high',
@@ -41,8 +48,50 @@ PURCHASE_PRODUCTS = [
     ('Consulting Services', 5000.00),
 ]
 
+
+def detect_config():
+    """Auto-detect configuration from generated base CSV files"""
+    config = {}
+    
+    # Count companies
+    companies_file = os.path.join(OUTPUT_DIR, '01_companies.csv')
+    if os.path.exists(companies_file):
+        with open(companies_file, 'r') as f:
+            config['num_companies'] = len(f.readlines()) - 1  # Exclude header
+    
+    # Count contacts
+    contacts_file = os.path.join(OUTPUT_DIR, '06_contacts.csv')
+    if os.path.exists(contacts_file):
+        with open(contacts_file, 'r') as f:
+            reader = csv.DictReader(f)
+            contacts = list(reader)
+            config['total_contacts'] = len(contacts)
+            if config.get('num_companies'):
+                config['contacts_per_company'] = config['total_contacts'] // config['num_companies']
+                # Count customers vs suppliers
+                customers = sum(1 for c in contacts if c['customer_rank'] == '1')
+                config['customers_per_company'] = customers // config['num_companies']
+    
+    # Count employees
+    employees_file = os.path.join(OUTPUT_DIR, '05_employees.csv')
+    if os.path.exists(employees_file):
+        with open(employees_file, 'r') as f:
+            total_employees = len(f.readlines()) - 1
+            if config.get('num_companies'):
+                config['employees_per_company'] = total_employees // config['num_companies']
+    
+    # Count sales orders
+    sales_file = os.path.join(OUTPUT_DIR, '07_sales_orders.csv')
+    if os.path.exists(sales_file):
+        with open(sales_file, 'r') as f:
+            total_orders = len(f.readlines()) - 1
+            if config.get('num_companies'):
+                config['sales_orders_per_company'] = total_orders // config['num_companies']
+    
+    return config
+
 def enhance_contacts_with_segmentation():
-    """Read existing contacts and create enhanced version with segmentation"""
+    """Read existing contacts and create enhanced version with realistic segmentation"""
     input_file = os.path.join(OUTPUT_DIR, '06_contacts.csv')
     output_file = os.path.join(OUTPUT_DIR, '06_contacts_enhanced.csv')
     
@@ -58,14 +107,13 @@ def enhance_contacts_with_segmentation():
         writer = csv.writer(f)
         writer.writerow([
             'id', 'name', 'email', 'phone', 'customer_rank', 'supplier_rank',
-            'company_id/id', 'comment', 'country_id/id', 'state_id/id', 'city'
+            'company_id/id', 'comment', 'country_id/id', 'city'
         ])
         
         for contact in contacts:
             industry = random.choice(INDUSTRIES)
-            city_idx = random.randint(0, len(CITIES_US) - 1)
-            city = CITIES_US[city_idx]
-            state = STATES_US[city_idx]
+            # Use Faker for realistic city
+            city = fake.city()
             
             writer.writerow([
                 contact['id'],
@@ -77,7 +125,6 @@ def enhance_contacts_with_segmentation():
                 contact['company_id/id'],
                 f"Industry: {industry}",  # Use comment field instead of industry_id
                 'base.us',  # United States
-                f'base.state_us_{state.lower()}',  # State external ID
                 city
             ])
     
@@ -119,19 +166,32 @@ def generate_crm_leads_enhanced():
         writer.writerow([
             'id', 'name', 'type', 'partner_id/id', 'user_id/id', 
             'company_id/id', 'expected_revenue', 'probability', 
-            'date_open', 'date_closed', 'lost_reason'
+            'date_open', 'date_closed', 'description'
         ])
         
         lead_id = 1
         
-        for company_idx in [1, 2]:
-            # Generate 50 leads per company for better distribution
-            for i in range(50):
-                customer_offset = (company_idx - 1) * 15
-                customer_id = customer_offset + random.randint(1, 10)
+        num_companies = DETECTED_CONFIG.get('num_companies', 2)
+        contacts_per_company = DETECTED_CONFIG.get('contacts_per_company', 15)
+        customers_per_company = DETECTED_CONFIG.get('customers_per_company', 10)
+        employees_per_company = DETECTED_CONFIG.get('employees_per_company', 3)
+        
+        # Generate 50 leads per company (or scale based on volume)
+        leads_per_company = 50
+        if contacts_per_company > 50:
+            # Scale up for larger datasets
+            leads_per_company = min(contacts_per_company * 5, 1000)
+        
+        for company_idx in range(1, num_companies + 1):
+            customer_offset = (company_idx - 1) * contacts_per_company
+            employee_offset = (company_idx - 1) * employees_per_company
+            
+            for i in range(leads_per_company):
+                # Random customer from this company's customers
+                customer_id = customer_offset + random.randint(1, customers_per_company)
                 
-                employee_offset = (company_idx - 1) * 3
-                employee_id = employee_offset + random.randint(1, 3)
+                # Random salesperson from this company
+                employee_id = employee_offset + random.randint(1, employees_per_company)
                 
                 # Determine stage type
                 stage_info = random.choices(
@@ -155,7 +215,7 @@ def generate_crm_leads_enhanced():
                 expected_revenue = round(random.uniform(revenue_choice[0], revenue_choice[1]), 2)
                 
                 # Dates
-                days_ago = random.randint(0, 365)
+                days_ago = random.randint(1, 365)  # At least 1 day ago to avoid division errors
                 date_open = (datetime.now() - timedelta(days=days_ago)).strftime('%Y-%m-%d')
                 
                 # Close date for won/lost
@@ -164,7 +224,8 @@ def generate_crm_leads_enhanced():
                 
                 if stage_type in ['won', 'lost']:
                     # Close date is after open date but within last 300 days
-                    close_days_ago = random.randint(0, min(days_ago - 1, 300))
+                    max_close_days = min(days_ago - 1, 300)
+                    close_days_ago = random.randint(0, max(0, max_close_days))  # Ensure non-negative
                     date_closed = (datetime.now() - timedelta(days=close_days_ago)).strftime('%Y-%m-%d')
                     
                     if stage_type == 'lost':
@@ -172,6 +233,11 @@ def generate_crm_leads_enhanced():
                 
                 opportunity_name = random.choice(opportunity_types)
                 lead_type = 'opportunity' if stage_type != 'lead' else 'lead'
+                
+                # Build description with loss reason if applicable
+                description = ''
+                if stage_type == 'lost' and lost_reason:
+                    description = f"Lost reason: {lost_reason}"
                 
                 writer.writerow([
                     f"lead_enh_{lead_id}",
@@ -184,7 +250,7 @@ def generate_crm_leads_enhanced():
                     probability,
                     date_open,
                     date_closed,
-                    lost_reason
+                    description
                 ])
                 lead_id += 1
     
@@ -561,6 +627,17 @@ def main():
     print("\n" + "="*70)
     print("ENHANCED CSV DATA GENERATION - Business Realism Extensions")
     print("="*70 + "\n")
+    
+    # Detect configuration from base CSV files
+    global DETECTED_CONFIG
+    DETECTED_CONFIG = detect_config()
+    
+    print("Detected configuration:")
+    print(f"  Companies: {DETECTED_CONFIG.get('num_companies', '?')}")
+    print(f"  Contacts: {DETECTED_CONFIG.get('total_contacts', '?')} total ({DETECTED_CONFIG.get('contacts_per_company', '?')} per company)")
+    print(f"  Employees: {DETECTED_CONFIG.get('employees_per_company', '?')} per company")
+    print(f"  Sales orders: {DETECTED_CONFIG.get('sales_orders_per_company', '?')} per company")
+    print()
     
     new_files = []
     modified_files = []

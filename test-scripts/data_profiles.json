@@ -1,0 +1,58 @@
+{
+  "small": {
+    "description": "Quick testing - fast generation (current default)",
+    "companies": 2,
+    "contacts_per_company": 15,
+    "employees_per_company": 3,
+    "products": 60,
+    "product_categories": 7,
+    "crm_leads_per_company": 50,
+    "sales_orders_per_company": 15,
+    "invoices_ratio": 0.7,
+    "credit_notes_ratio": 0.05,
+    "purchase_orders_per_company": 15,
+    "vendor_bills_ratio": 0.6
+  },
+  "medium": {
+    "description": "Demo environment - realistic volumes",
+    "companies": 3,
+    "contacts_per_company": 100,
+    "employees_per_company": 10,
+    "products": 200,
+    "product_categories": 15,
+    "crm_leads_per_company": 500,
+    "sales_orders_per_company": 200,
+    "invoices_ratio": 0.7,
+    "credit_notes_ratio": 0.05,
+    "purchase_orders_per_company": 100,
+    "vendor_bills_ratio": 0.6
+  },
+  "large": {
+    "description": "Stress testing - heavy load",
+    "companies": 5,
+    "contacts_per_company": 1000,
+    "employees_per_company": 20,
+    "products": 1000,
+    "product_categories": 25,
+    "crm_leads_per_company": 5000,
+    "sales_orders_per_company": 2000,
+    "invoices_ratio": 0.7,
+    "credit_notes_ratio": 0.05,
+    "purchase_orders_per_company": 1000,
+    "vendor_bills_ratio": 0.6
+  },
+  "xlarge": {
+    "description": "Performance testing - max capacity",
+    "companies": 10,
+    "contacts_per_company": 5000,
+    "employees_per_company": 50,
+    "products": 5000,
+    "product_categories": 50,
+    "crm_leads_per_company": 20000,
+    "sales_orders_per_company": 10000,
+    "invoices_ratio": 0.7,
+    "credit_notes_ratio": 0.05,
+    "purchase_orders_per_company": 5000,
+    "vendor_bills_ratio": 0.6
+  }
+}

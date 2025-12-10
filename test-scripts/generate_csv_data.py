@@ -4,17 +4,60 @@
 """
 CSV Data Generator for Odoo 17
 Generates realistic business data and imports via CSV to avoid ORM issues.
+Phase 1: Faker for realistic names
+Phase 2: Configurable data volumes with profiles
+Phase 3: Incremental mode with timestamped external IDs
 """
 
 import csv
 import random
 import os
+import json
+import argparse
 from datetime import datetime, timedelta
 from decimal import Decimal
+from faker import Faker
+
+# Initialize Faker
+fake = Faker()
 
 # Configuration
 OUTPUT_DIR = "/tmp/odoo_csv_data"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# Generation mode
+GENERATION_MODE = 'fresh'  # 'fresh' or 'incremental'
+
+# Incremental mode settings - fixed reasonable numbers
+INCREMENTAL_CONFIG = {
+    'updates': {
+        'invoices': 50,      # Update 50 existing invoice statuses
+        'crm_leads': 30,     # Update 30 CRM lead stages/probabilities  
+        'payments': 20,      # Update 20 payment records
+        'contacts': 15,      # Update 15 contact details
+    },
+    'inserts': {
+        'contacts': 10,      # Add 10 new contacts
+        'crm_leads': 20,     # Add 20 new CRM leads
+        'sales_orders': 10,  # Add 10 new sales orders
+        'invoices': 15,      # Add 15 new invoices
+    }
+}
+
+# Default data volumes (small profile)
+CONFIG = {
+    'companies': 2,
+    'contacts_per_company': 15,
+    'employees_per_company': 3,
+    'products': 60,
+    'product_categories': 7,
+    'crm_leads_per_company': 50,
+    'sales_orders_per_company': 15,
+    'invoices_ratio': 0.7,  # 70% of sales orders get invoiced
+    'credit_notes_ratio': 0.05,  # 5% of invoices get credit notes
+    'purchase_orders_per_company': 15,
+    'vendor_bills_ratio': 0.6  # 60% of POs become vendor bills
+}
 
 # Real company data
 COMPANIES = [
@@ -96,19 +139,34 @@ COMPANY_NAMES = [
 ]
 
 
+def make_id(prefix, number):
+    """Generate external ID - no timestamp prefix"""
+    return f"{prefix}_{number}"
+
+
 def generate_companies():
     """Generate companies CSV"""
     filename = os.path.join(OUTPUT_DIR, '01_companies.csv')
+    
+    num_companies = CONFIG['companies']
     
     with open(filename, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         writer.writerow(['id', 'name', 'currency_id/id', 'country_id/id'])
         
-        for idx, company in enumerate(COMPANIES, 1):
-            external_id = f"company_{idx}"
+        for idx in range(1, num_companies + 1):
+            # Always use predefined companies for consistency
+            if idx <= len(COMPANIES):
+                company = COMPANIES[idx - 1]
+                company_name = company['name']
+            else:
+                # Generate additional companies with Faker
+                company_name = fake.company()
+            
+            external_id = make_id("company", idx)
             writer.writerow([
                 external_id,
-                company['name'],
+                company_name,
                 'base.USD',
                 'base.us'
             ])
@@ -121,17 +179,20 @@ def generate_taxes():
     """Generate tax records CSV"""
     filename = os.path.join(OUTPUT_DIR, '02_taxes.csv')
     
+    num_companies = CONFIG['companies']
+    
     with open(filename, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         writer.writerow(['id', 'name', 'amount', 'type_tax_use', 'company_id/id', 'tax_group_id/.id'])
         
-        for idx, company in enumerate(COMPANIES, 1):
-            company_ref = f"company_{idx}"
+        for idx in range(1, num_companies + 1):
+            company = COMPANIES[(idx - 1) % len(COMPANIES)]
+            company_ref = make_id("company", idx)
             tax_rate = company['tax_rate'] * 100
             
             # Sales tax
             writer.writerow([
-                f"tax_sales_{idx}",
+                make_id("tax_sales", idx),
                 f"{company['code']} Sales Tax {tax_rate}%",
                 tax_rate,
                 'sale',
@@ -141,7 +202,7 @@ def generate_taxes():
             
             # Purchase tax
             writer.writerow([
-                f"tax_purchase_{idx}",
+                make_id("tax_purchase", idx),
                 f"{company['code']} Purchase Tax {tax_rate}%",
                 tax_rate,
                 'purchase',
@@ -157,12 +218,15 @@ def generate_categories():
     """Generate product categories CSV"""
     filename = os.path.join(OUTPUT_DIR, '03_categories.csv')
     
+    num_categories = min(CONFIG['product_categories'], len(CATEGORIES))
+    
     with open(filename, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         writer.writerow(['id', 'name'])
         
-        for idx, category in enumerate(CATEGORIES, 1):
-            writer.writerow([f"category_{idx}", category])
+        for idx in range(1, num_categories + 1):
+            category = CATEGORIES[(idx - 1) % len(CATEGORIES)]
+            writer.writerow([make_id("category", idx), category])
     
     print(f"✓ Generated categories: {filename}")
     return filename
@@ -172,6 +236,10 @@ def generate_products():
     """Generate products CSV"""
     filename = os.path.join(OUTPUT_DIR, '04_products.csv')
     
+    num_products = CONFIG['products']
+    num_categories = CONFIG['product_categories']
+    num_companies = CONFIG['companies']
+    
     with open(filename, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
         writer.writerow([
@@ -180,21 +248,29 @@ def generate_products():
         ])
         
         product_id = 1
-        for cat_idx, (category, products) in enumerate(PRODUCTS.items(), 1):
-            for product_name, price in products:
+        products_per_category = num_products // num_categories
+        
+        for cat_idx in range(1, num_categories + 1):
+            category = CATEGORIES[(cat_idx - 1) % len(CATEGORIES)]
+            category_products = PRODUCTS.get(category, PRODUCTS['Electronics'])
+            
+            for i in range(products_per_category):
+                product_name, price = category_products[i % len(category_products)]
                 cost = round(price * 0.6, 2)  # 40% margin
                 
-                # Products for both companies
-                for company_idx in [1, 2]:
+                # Create product for each company
+                for company_idx in range(1, num_companies + 1):
+                    if product_id > num_products:
+                        break
                     writer.writerow([
-                        f"product_{product_id}",
+                        make_id("product", product_id),
                         f"{product_name}",
                         'consu',  # consumable
                         price,
                         cost,
-                        f"category_{cat_idx}",
-                        f"tax_sales_{company_idx}",
-                        f"tax_purchase_{company_idx}"
+                        make_id("category", cat_idx),
+                        make_id("tax_sales", company_idx),
+                        make_id("tax_purchase", company_idx)
                     ])
                     product_id += 1
     
@@ -203,8 +279,11 @@ def generate_products():
 
 
 def generate_employees():
-    """Generate employee users CSV"""
+    """Generate employee users CSV with realistic names (using Faker)"""
     filename = os.path.join(OUTPUT_DIR, '05_employees.csv')
+    
+    num_companies = CONFIG['companies']
+    employees_per_company = CONFIG['employees_per_company']
     
     with open(filename, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
@@ -214,18 +293,18 @@ def generate_employees():
         ])
         
         emp_id = 1
-        for company_idx, company in enumerate(COMPANIES, 1):
-            # 3 salespeople per company
-            for i in range(3):
-                first_name = random.choice(FIRST_NAMES)
-                last_name = random.choice(LAST_NAMES)
-                name = f"{first_name} {last_name}"
-                login = f"{first_name.lower()}.{last_name.lower()}@{company['code'].lower()}.com"
+        for company_idx in range(1, num_companies + 1):
+            company = COMPANIES[(company_idx - 1) % len(COMPANIES)]
+            
+            for i in range(employees_per_company):
+                name = fake.name()
+                first_name, last_name = name.split(' ', 1) if ' ' in name else (name, 'Sales')
+                login = f"{first_name.lower()}.{last_name.lower().replace(' ', '')}@{company['code'].lower()}.com"
                 
-                company_ref = f"company_{company_idx}"
+                company_ref = make_id("company", company_idx)
                 
                 writer.writerow([
-                    f"employee_{emp_id}",
+                    make_id("employee", emp_id),
                     name,
                     login,
                     'demo123',  # Default password
@@ -240,8 +319,11 @@ def generate_employees():
 
 
 def generate_contacts():
-    """Generate customer and supplier contacts CSV"""
+    """Generate customer and supplier contacts CSV with realistic names"""
     filename = os.path.join(OUTPUT_DIR, '06_contacts.csv')
+    
+    num_companies = CONFIG['companies']
+    contacts_per_company = CONFIG['contacts_per_company']
     
     with open(filename, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
@@ -252,38 +334,43 @@ def generate_contacts():
         
         contact_id = 1
         
-        for company_idx in [1, 2]:
-            # 10 customers per company
-            for i in range(10):
-                company_name = random.choice(COMPANY_NAMES)
-                email = f"contact{contact_id}@{company_name.lower().replace(' ', '')}.com"
-                phone = f"+1-555-{random.randint(1000, 9999)}"
+        for company_idx in range(1, num_companies + 1):
+            # Customers (2/3 of contacts)
+            num_customers = int(contacts_per_company * 0.67)
+            for i in range(num_customers):
+                company_name = fake.company()
+                # Generate email from company name
+                email_domain = company_name.lower().replace(' ', '').replace(',', '').replace('.', '')[:20]
+                email = f"contact@{email_domain}.com"
+                phone = fake.phone_number()
                 
                 writer.writerow([
-                    f"contact_{contact_id}",
+                    make_id("contact", contact_id),
                     company_name,
                     email,
                     phone,
                     1,  # customer_rank
                     0,  # supplier_rank
-                    f"company_{company_idx}"
+                    make_id("company", company_idx)
                 ])
                 contact_id += 1
             
-            # 5 suppliers per company
-            for i in range(5):
-                company_name = f"{random.choice(COMPANY_NAMES)} Supplies"
-                email = f"supplier{contact_id}@{company_name.lower().replace(' ', '')}.com"
-                phone = f"+1-555-{random.randint(1000, 9999)}"
+            # Suppliers (1/3 of contacts)
+            num_suppliers = contacts_per_company - num_customers
+            for i in range(num_suppliers):
+                company_name = fake.company()
+                email_domain = company_name.lower().replace(' ', '').replace(',', '').replace('.', '')[:20]
+                email = f"supplier@{email_domain}.com"
+                phone = fake.phone_number()
                 
                 writer.writerow([
-                    f"contact_{contact_id}",
+                    make_id("contact", contact_id),
                     company_name,
                     email,
                     phone,
                     0,  # customer_rank
                     1,  # supplier_rank
-                    f"company_{company_idx}"
+                    make_id("company", company_idx)
                 ])
                 contact_id += 1
     
@@ -294,6 +381,11 @@ def generate_contacts():
 def generate_crm_leads():
     """Generate CRM leads/opportunities CSV"""
     filename = os.path.join(OUTPUT_DIR, '06_crm_leads.csv')
+    
+    num_companies = CONFIG['companies']
+    leads_per_company = CONFIG['crm_leads_per_company']
+    contacts_per_company = CONFIG['contacts_per_company']
+    employees_per_company = CONFIG['employees_per_company']
     
     # Lead types and their probabilities
     lead_types = [
@@ -329,16 +421,18 @@ def generate_crm_leads():
         
         lead_id = 1
         
-        for company_idx in [1, 2]:
-            # 20 leads/opportunities per company
-            for i in range(20):
-                # Random customer (from the 10 customers for this company)
-                customer_offset = (company_idx - 1) * 15
-                customer_id = customer_offset + random.randint(1, 10)
+        for company_idx in range(1, num_companies + 1):
+            # Calculate contact and employee ranges for this company
+            contact_offset = (company_idx - 1) * contacts_per_company
+            employee_offset = (company_idx - 1) * employees_per_company
+            num_customers = int(contacts_per_company * 0.67)
+            
+            for i in range(leads_per_company):
+                # Random customer from this company's customers
+                customer_id = contact_offset + random.randint(1, num_customers)
                 
-                # Random salesperson (3 per company)
-                employee_offset = (company_idx - 1) * 3
-                employee_id = employee_offset + random.randint(1, 3)
+                # Random salesperson from this company
+                employee_id = employee_offset + random.randint(1, employees_per_company)
                 
                 # Random type (lead or opportunity)
                 lead_type = random.choices(
@@ -377,12 +471,12 @@ def generate_crm_leads():
                 opportunity_name = random.choice(opportunity_types)
                 
                 writer.writerow([
-                    f"lead_{lead_id}",
+                    make_id("lead", lead_id),
                     opportunity_name,
                     lead_type,
-                    f"contact_{customer_id}",
-                    f"employee_{employee_id}",
-                    f"company_{company_idx}",
+                    make_id("contact", customer_id),
+                    make_id("employee", employee_id),
+                    make_id("company", company_idx),
                     expected_revenue,
                     probability,
                     date_open
@@ -396,6 +490,11 @@ def generate_crm_leads():
 def generate_sales_orders():
     """Generate sales orders CSV"""
     filename = os.path.join(OUTPUT_DIR, '07_sales_orders.csv')
+    
+    num_companies = CONFIG['companies']
+    orders_per_company = CONFIG['sales_orders_per_company']
+    contacts_per_company = CONFIG['contacts_per_company']
+    employees_per_company = CONFIG['employees_per_company']
     
     # Order states: valid Odoo states are draft, sent, sale, cancel (NOT done)
     states = [
@@ -414,16 +513,17 @@ def generate_sales_orders():
         
         order_id = 1
         
-        for company_idx in [1, 2]:
-            # 15 orders per company
-            for i in range(15):
-                # Random customer (1-10 for this company)
-                customer_offset = (company_idx - 1) * 15
-                customer_id = customer_offset + random.randint(1, 10)
+        for company_idx in range(1, num_companies + 1):
+            contact_offset = (company_idx - 1) * contacts_per_company
+            employee_offset = (company_idx - 1) * employees_per_company
+            num_customers = int(contacts_per_company * 0.67)
+            
+            for i in range(orders_per_company):
+                # Random customer from this company
+                customer_id = contact_offset + random.randint(1, num_customers)
                 
-                # Random salesperson (3 per company)
-                employee_offset = (company_idx - 1) * 3
-                employee_id = employee_offset + random.randint(1, 3)
+                # Random salesperson from this company
+                employee_id = employee_offset + random.randint(1, employees_per_company)
                 
                 # Random date in last 365 days (1 year)
                 days_ago = random.randint(0, 365)
@@ -436,10 +536,10 @@ def generate_sales_orders():
                 )[0]
                 
                 writer.writerow([
-                    f"order_{order_id}",
-                    f"contact_{customer_id}",
-                    f"employee_{employee_id}",
-                    f"company_{company_idx}",
+                    make_id("order", order_id),
+                    make_id("contact", customer_id),
+                    make_id("employee", employee_id),
+                    make_id("company", company_idx),
                     order_date,
                     state
                 ])
@@ -479,9 +579,9 @@ def generate_order_lines():
                 price = round(random.uniform(5.0, 500.0), 2)
                 
                 writer.writerow([
-                    f"line_{line_id}",
-                    f"order_{order_id}",
-                    f"product_{product_id}",
+                    make_id("line", line_id),
+                    make_id("order", order_id),
+                    make_id("product", product_id),
                     quantity,
                     price
                 ])
@@ -541,7 +641,7 @@ def generate_invoices(order_lines_data):
                 will_be_paid = True
             
             writer.writerow([
-                f'invoice_{invoice_id}',
+                make_id('invoice', invoice_id),
                 'out_invoice',
                 partner_ext_id,
                 invoice_date,
@@ -590,9 +690,9 @@ def generate_invoice_lines(order_lines_data, invoiced_orders):
                     price = line_data['price']
                     
                     writer.writerow([
-                        f'invoice_line_{line_id}',
-                        f'invoice_{invoice_id}',
-                        f'product_{product_id}',
+                        make_id('invoice_line', line_id),
+                        make_id('invoice', invoice_id),
+                        make_id('product', product_id),
                         quantity,
                         price,
                         f'Product {product_id}'
@@ -641,7 +741,7 @@ def generate_payments(order_lines_data, invoiced_orders):
             payment_date = (invoice_date + timedelta(days=payment_days_after)).strftime('%Y-%m-%d')
             
             writer.writerow([
-                f'payment_{payment_id}',
+                make_id('payment', payment_id),
                 'inbound',
                 partner_ext_id,
                 round(total_amount, 2),
@@ -703,5 +803,164 @@ def main():
     print("\n")
 
 
+def load_profile(profile_name):
+    """Load a data profile from data_profiles.json"""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    profile_file = os.path.join(script_dir, 'data_profiles.json')
+    
+    if not os.path.exists(profile_file):
+        print(f"⚠️  Profile file not found: {profile_file}")
+        print(f"   Using default 'small' profile")
+        return None
+    
+    try:
+        with open(profile_file, 'r') as f:
+            profiles = json.load(f)
+        
+        if profile_name not in profiles:
+            print(f"⚠️  Profile '{profile_name}' not found")
+            print(f"   Available profiles: {', '.join(profiles.keys())}")
+            print(f"   Using default 'small' profile")
+            return None
+        
+        return profiles[profile_name]
+    except Exception as e:
+        print(f"⚠️  Error loading profile: {e}")
+        return None
+
+
+def list_profiles():
+    """List all available data profiles"""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    profile_file = os.path.join(script_dir, 'data_profiles.json')
+    
+    if not os.path.exists(profile_file):
+        print("No profiles file found.")
+        return
+    
+    try:
+        with open(profile_file, 'r') as f:
+            profiles = json.load(f)
+        
+        print("\n" + "="*70)
+        print("AVAILABLE DATA PROFILES")
+        print("="*70 + "\n")
+        
+        for name, config in profiles.items():
+            print(f"📊 {name.upper()}")
+            print(f"   {config.get('description', 'No description')}")
+            print(f"   Companies: {config.get('companies', '?')}")
+            print(f"   Contacts: {config.get('contacts_per_company', '?')} per company")
+            print(f"   Employees: {config.get('employees_per_company', '?')} per company")
+            print(f"   Products: {config.get('products', '?')} ({config.get('product_categories', '?')} categories)")
+            print(f"   CRM Leads: {config.get('crm_leads_per_company', '?')} per company")
+            print(f"   Sales Orders: {config.get('sales_orders_per_company', '?')} per company")
+            print(f"   Purchase Orders: {config.get('purchase_orders_per_company', '?')} per company")
+            
+            # Calculate totals
+            companies = config.get('companies', 0)
+            contacts = config.get('contacts_per_company', 0) * companies
+            sales = config.get('sales_orders_per_company', 0) * companies
+            invoices = int(sales * config.get('invoices_ratio', 0.7))
+            
+            print(f"   → Total contacts: ~{contacts}")
+            print(f"   → Total sales orders: ~{sales}")
+            print(f"   → Total invoices: ~{invoices}")
+            print()
+        
+        print("Usage: python3 generate_csv_data.py --profile <name>")
+        print("Example: python3 generate_csv_data.py --profile medium\n")
+    except Exception as e:
+        print(f"Error reading profiles: {e}")
+
+
+def parse_arguments():
+    """Parse command line arguments"""
+    parser = argparse.ArgumentParser(
+        description='Generate CSV data for Odoo 17 with configurable volumes',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python3 generate_csv_data.py                          # Use default (small)
+  python3 generate_csv_data.py --profile medium         # Use medium profile
+  python3 generate_csv_data.py --profile large          # Use large profile
+  python3 generate_csv_data.py --list-profiles          # Show all profiles
+  python3 generate_csv_data.py --profile medium --contacts 500  # Override
+  python3 generate_csv_data.py --companies 5 --contacts 1000    # Custom
+        """
+    )
+    
+    parser.add_argument('--profile', type=str, choices=['small', 'medium', 'large', 'xlarge'],
+                        help='Data volume profile (small, medium, large, xlarge)')
+    parser.add_argument('--mode', type=str, choices=['fresh', 'incremental'], default='fresh',
+                        help='Generation mode: fresh (replace) or incremental (add to existing)')
+    parser.add_argument('--list-profiles', action='store_true',
+                        help='List all available profiles and exit')
+    parser.add_argument('--companies', type=int,
+                        help='Number of companies (overrides profile)')
+    parser.add_argument('--contacts', type=int,
+                        help='Contacts per company (overrides profile)')
+    parser.add_argument('--employees', type=int,
+                        help='Employees per company (overrides profile)')
+    parser.add_argument('--crm', type=int,
+                        help='CRM leads per company (overrides profile)')
+    parser.add_argument('--sales', type=int,
+                        help='Sales orders per company (overrides profile)')
+    parser.add_argument('--products', type=int,
+                        help='Total products (overrides profile)')
+    
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_arguments()
+    
+    # Handle list profiles
+    if args.list_profiles:
+        list_profiles()
+        exit(0)
+    
+    # Set generation mode
+    GENERATION_MODE = args.mode
+    
+    if GENERATION_MODE == 'incremental':
+        print(f"✓ Incremental mode: Will update existing records and add new ones")
+        print(f"  Updates: {sum(INCREMENTAL_CONFIG['updates'].values())} records")
+        print(f"  Inserts: {sum(INCREMENTAL_CONFIG['inserts'].values())} new records")
+    else:
+        print(f"✓ Fresh mode: Generating complete dataset")
+    
+    # Load profile if specified
+    if args.profile:
+        profile_config = load_profile(args.profile)
+        if profile_config:
+            CONFIG.update(profile_config)
+            print(f"✓ Using profile: {args.profile}")
+            print(f"  {profile_config.get('description', '')}\n")
+    
+    # Apply command-line overrides
+    if args.companies:
+        CONFIG['companies'] = args.companies
+    if args.contacts:
+        CONFIG['contacts_per_company'] = args.contacts
+    if args.employees:
+        CONFIG['employees_per_company'] = args.employees
+    if args.crm:
+        CONFIG['crm_leads_per_company'] = args.crm
+    if args.sales:
+        CONFIG['sales_orders_per_company'] = args.sales
+    if args.products:
+        CONFIG['products'] = args.products
+    
+    # Show configuration
+    print("Configuration:")
+    print(f"  Companies: {CONFIG['companies']}")
+    print(f"  Contacts per company: {CONFIG['contacts_per_company']}")
+    print(f"  Employees per company: {CONFIG['employees_per_company']}")
+    print(f"  CRM leads per company: {CONFIG['crm_leads_per_company']}")
+    print(f"  Sales orders per company: {CONFIG['sales_orders_per_company']}")
+    print(f"  Products: {CONFIG['products']}")
+    print()
+    
     main()
+

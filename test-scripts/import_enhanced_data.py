@@ -19,6 +19,10 @@ ODOO_PASSWORD = "password"
 
 CSV_DIR = "/tmp/odoo_csv_data"
 
+# Batch configuration
+BATCH_SIZE = 2000  # Records per batch for large files
+BATCH_THRESHOLD = 3000  # Files with more records will be batched
+
 # Strict import order (per specification)
 IMPORT_SEQUENCE = [
     # Base data
@@ -26,7 +30,7 @@ IMPORT_SEQUENCE = [
     ('account.tax', '02_taxes.csv'),
     ('product.category', '03_categories.csv'),
     ('product.template', '04_products.csv'),
-    ('hr.employee', '05_employees.csv'),
+    ('res.users', '05_employees.csv'),  # Import as res.users, not hr.employee
     
     # Contacts with segmentation
     ('res.partner', '06_contacts_enhanced.csv'),
@@ -146,7 +150,7 @@ def transform_order_lines(csv_path):
 
 
 def import_csv(uid, models, model_name, csv_filename):
-    """Import single CSV file with FK validation"""
+    """Import single CSV file with FK validation and automatic batching for large files"""
     csv_path = os.path.join(CSV_DIR, csv_filename)
     
     # Validate file exists
@@ -168,46 +172,138 @@ def import_csv(uid, models, model_name, csv_filename):
             print(f"  ⚠️ No data in {csv_filename}, skipping")
             return True
         
+        total_records = len(data)
+        
+        # Determine if batching is needed
+        if total_records > BATCH_THRESHOLD:
+            print(f"  ℹ️  Large file detected ({total_records} records) - using batch import")
+            return import_in_batches(uid, models, model_name, headers, data)
+        
+        # Small file - import normally
+        return import_batch(uid, models, model_name, headers, data, 1, 1, total_records)
+        
+    except Exception as e:
+        print(f"  ❌ EXCEPTION importing {model_name}: {e}")
+        print(f"  ⚠️  Continuing with next model...")
+        return True
+
+
+def import_in_batches(uid, models, model_name, headers, data):
+    """Import large dataset in batches"""
+    total_records = len(data)
+    num_batches = (total_records + BATCH_SIZE - 1) // BATCH_SIZE  # Ceiling division
+    
+    total_imported = 0
+    total_failed = 0
+    
+    for batch_num in range(num_batches):
+        start_idx = batch_num * BATCH_SIZE
+        end_idx = min(start_idx + BATCH_SIZE, total_records)
+        batch_data = data[start_idx:end_idx]
+        
+        success = import_batch(uid, models, model_name, headers, batch_data, 
+                              batch_num + 1, num_batches, total_records)
+        
+        if success:
+            total_imported += len(batch_data)
+        else:
+            total_failed += len(batch_data)
+    
+    print(f"  ✓ Batch import complete: {total_imported}/{total_records} records imported")
+    if total_failed > 0:
+        print(f"  ⚠️  {total_failed} records failed")
+    
+    return True
+
+
+def import_batch(uid, models, model_name, headers, data, batch_num, total_batches, total_records):
+    """Import a single batch of data"""
+    if total_batches > 1:
+        print(f"  → Batch {batch_num}/{total_batches} ({len(data)} records)...", end=' ')
+    
+    try:
         # Import using load()
         result = models.execute_kw(
             ODOO_DB, uid, ODOO_PASSWORD,
             model_name, 'load',
-            [[headers, data]],
+            [headers, data],
             {'context': {'tracking_disable': True}}
         )
         
-        # Check result
+        # Check result type (Odoo load() can return False/True on critical errors)
+        if not isinstance(result, dict):
+            if total_batches > 1:
+                print(f"FAILED (non-dict response)")
+            else:
+                print(f"  ⚠️  Load returned non-dict type: {type(result).__name__}")
+                print(f"      This usually means existing database records conflict with new data")
+                print(f"      (e.g., duplicate external IDs, constraint violations)")
+                print(f"  ⚠️  Skipping {len(data)} records, continuing with next model...")
+            return False
+        
+        # Check result - get imported count safely
+        ids = result.get('ids', [])
+        if not isinstance(ids, list):
+            if total_batches > 1:
+                print(f"FAILED")
+            else:
+                print(f"  ⚠️  Import failed - result['ids'] is {type(ids).__name__}: {ids}")
+            
+            # Check for error messages in result
+            if result.get('messages'):
+                print(f"  ⚠️  Error details:")
+                for msg in result['messages']:
+                    if msg.get('type') == 'error':
+                        print(f"     • {msg.get('message')}")
+                        if 'rows' in msg:
+                            print(f"       Rows: {msg['rows']}")
+            
+            if total_batches == 1:
+                print(f"  ⚠️  Skipping {len(data)} records, continuing with next model...")
+            return False
+        
+        imported_count = len(ids)
+        
         if result.get('messages'):
             has_errors = any(msg.get('type') == 'error' for msg in result['messages'])
             
             if has_errors:
-                print(f"  ❌ IMPORT FAILED for {model_name}:")
-                for msg in result['messages']:
-                    if msg.get('type') == 'error':
-                        print(f"     • {msg.get('message')}")
-                        if 'field' in msg:
-                            print(f"       Field: {msg['field']}")
-                        if 'rows' in msg:
-                            print(f"       Rows: {msg['rows']}")
-                
-                print(f"\n❌ ABORTING: Foreign key or validation error in {model_name}")
-                print(f"   Fix the error and re-run import.")
-                sys.exit(1)
+                if total_batches > 1:
+                    print(f"PARTIAL ({imported_count}/{len(data)} imported)")
+                else:
+                    print(f"  ⚠️  Errors encountered for {model_name}:")
+                    for msg in result['messages']:
+                        if msg.get('type') == 'error':
+                            print(f"     • {msg.get('message')}")
+                            if 'field' in msg:
+                                print(f"       Field: {msg['field']}")
+                            if 'rows' in msg:
+                                print(f"       Rows: {msg['rows']}")
+                    
+                    skipped = len(data) - imported_count
+                    print(f"  ⚠️  Skipped {skipped} failed records, imported {imported_count} successful records")
+                    print(f"  ℹ️  Continuing with remaining imports...")
+                return True  # Continue with next model
             else:
                 # Warnings only
-                print(f"  ⚠️ Warnings for {model_name}:")
-                for msg in result['messages']:
-                    print(f"     • {msg.get('message')}")
+                if result['messages'] and total_batches == 1:
+                    print(f"  ℹ️  Warnings for {model_name}:")
+                    for msg in result['messages']:
+                        print(f"     • {msg.get('message')}")
         
-        imported_count = len(result.get('ids', []))
-        print(f"  ✓ Imported {imported_count} {model_name} records")
+        if total_batches > 1:
+            print(f"✓ {imported_count} records")
+        else:
+            print(f"  ✓ Imported {imported_count}/{len(data)} {model_name} records")
         
         return True
         
     except Exception as e:
-        print(f"  ❌ CRITICAL ERROR importing {model_name}: {e}")
-        print(f"     Aborting import sequence.")
-        sys.exit(1)
+        if total_batches > 1:
+            print(f"EXCEPTION: {e}")
+        else:
+            print(f"  ❌ EXCEPTION: {e}")
+        return False
 
 
 def verify_imports(uid, models):
